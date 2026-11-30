@@ -48,12 +48,14 @@ internal sealed partial class IdeasPage : UserControl
     private readonly FrameworkElement _noMatches;
     private readonly TextBlock _noMatchesTitle = new() { FontSize = Ramp.Subtitle, FontWeight = FontWeights.SemiBold, Foreground = Theme.Text, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, Ramp.S12, 0, Ramp.S4) };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(30) };
+    private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
 
     // Where each note was last drawn, so only new or moved notes fade in (null before the first draw).
     private Dictionary<string, (BoardList List, bool Done)>? _drawn;
     private string _query = string.Empty;
-    private string _timeState = string.Empty;
+    private string _timeGroups = string.Empty;
     private bool _menuOpen;
+    private bool _stale; // the board changed while another page was showing
 
     public IdeasPage(BoardStore board, Func<DateTimeOffset>? clock = null)
     {
@@ -98,7 +100,8 @@ internal sealed partial class IdeasPage : UserControl
         _search = new BoardInput { Style = Look("Board.Input"), Glyph = Glyphs.Search, Placeholder = "Search notes", Width = 240, Trailing = _searchKeys, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(_search, "Search notes");
         AutomationProperties.SetHelpText(_search, "Shows only the notes with these words, in every list. Ctrl+F comes here; Esc clears it.");
-        _search.TextChanged += (_, _) => ApplySearch();
+        _search.TextChanged += (_, _) => OnSearchTyped();
+        _searchTimer.Tick += (_, _) => FlushSearch();
         _search.GotKeyboardFocus += (_, _) => UpdateSearchTrailing();
         _search.LostKeyboardFocus += (_, _) => UpdateSearchTrailing();
         _search.KeyDown += OnSearchKey;
@@ -166,7 +169,15 @@ internal sealed partial class IdeasPage : UserControl
         {
             if (e.NewValue is true)
             {
-                RefreshIfTimeMoved();
+                if (_stale)
+                {
+                    Refresh();
+                }
+                else
+                {
+                    RefreshIfTimeMoved();
+                }
+
                 _clock.Start();
             }
             else
@@ -178,6 +189,12 @@ internal sealed partial class IdeasPage : UserControl
         };
         Refresh();
     }
+
+    /// <summary>
+    /// Draws the board even while it isn't visible. The window doesn't (it draws once when the board shows again);
+    /// tests lay the page out offscreen, where it never counts as visible.
+    /// </summary>
+    internal bool DrawWhileHidden { get; set; }
 
     /// <summary>Scrolls to and briefly highlights a list (“show my reminders”): its outline glows, then fades back.</summary>
     public void Highlight(BoardList list)
@@ -247,10 +264,31 @@ internal sealed partial class IdeasPage : UserControl
             grid.Children.Add(preview);
         }
 
-        var notes = new NoteList(Theme.ListName(list)) { Margin = new Thickness(0, Ramp.S12, 0, 0) };
-        KeyboardNavigation.SetTabNavigation(notes, KeyboardNavigationMode.Once);
-        KeyboardNavigation.SetDirectionalNavigation(notes, KeyboardNavigationMode.None);
-        var scroll = new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        // The open notes, then the done ones under a heading with its own Tab stop (for “Clear”). Each list of notes
+        // is one Tab stop; the arrow keys move between its notes.
+        var notes = new NoteList(Theme.ListName(list) + " notes");
+        var doneLabel = GroupLabel("Done", Theme.Muted, first: true);
+        doneLabel.Margin = new Thickness(0);
+        doneLabel.VerticalAlignment = VerticalAlignment.Center;
+        var clear = new System.Windows.Controls.Button { Style = Look("Board.Link"), Content = "Clear", FontSize = Ramp.Caption, Margin = new Thickness(0, -3, -2, -3), ToolTip = "Delete the ticked-off notes in this list (you can undo it)" };
+        AutomationProperties.SetName(clear, $"Clear done notes in {Theme.ListName(list)}");
+        clear.Click += (_, _) => ClearDone(list, keyboard: clear.IsKeyboardFocused);
+        var doneHeader = new DockPanel { LastChildFill = false, Visibility = Visibility.Collapsed };
+        DockPanel.SetDock(clear, Dock.Right);
+        doneHeader.Children.Add(doneLabel);
+        doneHeader.Children.Add(clear);
+        var doneNotes = new NoteList(Theme.ListName(list) + " done notes");
+        foreach (var part in new[] { notes, doneNotes })
+        {
+            KeyboardNavigation.SetTabNavigation(part, KeyboardNavigationMode.Once);
+            KeyboardNavigation.SetDirectionalNavigation(part, KeyboardNavigationMode.None);
+        }
+
+        var stack = new StackPanel { Margin = new Thickness(0, Ramp.S12, 0, 0) };
+        stack.Children.Add(notes);
+        stack.Children.Add(doneHeader);
+        stack.Children.Add(doneNotes);
+        var scroll = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
         Motion.SmoothScroll(scroll);
         Grid.SetRow(scroll, 3);
         grid.Children.Add(scroll);
@@ -266,7 +304,7 @@ internal sealed partial class IdeasPage : UserControl
             Padding = new Thickness(ColumnInset - 2),
             Margin = new Thickness(0, 0, ColumnGap, 0),
         };
-        return new Column(list, root, notes, scroll, count, add, preview);
+        return new Column(list, root, notes, scroll, count, add, preview) { DoneHeader = doneHeader, Clear = clear, DoneNotes = doneNotes, Empty = EmptyHint(list), NoMatches = NoMatchHint() };
     }
 
     private static string AddPlaceholder(BoardList list) => list switch
@@ -423,60 +461,92 @@ internal sealed partial class IdeasPage : UserControl
             return;
         }
 
+        if (!IsVisible && !DrawWhileHidden && _drawn is not null)
+        {
+            _stale = true; // drawn when the board shows again
+            return;
+        }
+
+        _stale = false;
         var focused = FocusedNote();
         var items = _board.Items;
         var now = _now();
         var words = Words(_query);
+        var showDone = _showDone.IsChecked == true || words.Length > 0; // search looks at done notes, even hidden ones
+        var wasShown = _cards.Keys.ToHashSet();
         _cards.Clear();
         var shownAny = false;
         foreach (var (list, column) in _columns)
         {
             var inList = items.Where(i => i.List == list).ToList();
-            var open = BoardStore.Arrange(inList.Where(i => !i.Done), list).Where(i => Matches(i, words)).ToList();
-            // Search looks at done notes too, even when they are hidden.
-            var done = _showDone.IsChecked == true || words.Length > 0
-                ? inList.Where(i => i.Done && Matches(i, words)).OrderByDescending(i => i.Created).ToList()
-                : [];
-            column.Notes.Children.Clear();
-            if (list == BoardList.Reminders)
+            var open = BoardStore.Arrange(inList.Where(i => !i.Done), list).ToList();
+            var done = inList.Where(i => i.Done).OrderByDescending(i => i.Created).ToList();
+
+            // Every note has its card in its list. Those the search (or “Show done”) leaves out are hidden rather than
+            // taken out, and the cards of notes that didn't change stay where they are: a card taken out of the board
+            // and put back has to be laid out from scratch.
+            var openParts = new List<UIElement>();
+            var openShown = 0;
+            foreach (var group in open.GroupBy(i => list == BoardList.Reminders ? ReminderGroup(i, now) : -1))
             {
-                foreach (var group in open.GroupBy(i => ReminderGroup(i, now)))
+                var heading = group.Key >= 0 ? column.Heading(group.Key) : null;
+                if (heading is not null)
                 {
-                    column.Notes.Children.Add(GroupLabel(ReminderGroupNames[group.Key], group.Key == 0 ? Theme.Danger : Theme.Muted, column.Notes.Children.Count == 0));
-                    foreach (var item in group)
-                    {
-                        Place(column, item, now);
-                    }
+                    openParts.Add(heading);
                 }
-            }
-            else
-            {
-                foreach (var item in open)
+
+                var before = openShown;
+                foreach (var item in group)
                 {
-                    Place(column, item, now);
+                    var match = Matches(item, words);
+                    openParts.Add(Place(item, now, match, wasShown));
+                    openShown += match ? 1 : 0;
+                }
+
+                if (heading is not null)
+                {
+                    heading.Visibility = openShown > before ? Visibility.Visible : Visibility.Collapsed;
                 }
             }
 
-            if (done.Count > 0)
+            var doneParts = new List<UIElement>();
+            var doneShown = 0;
+            foreach (var item in done)
             {
-                column.Notes.Children.Add(DoneHeader(list, canClear: words.Length == 0, first: column.Notes.Children.Count == 0));
-                foreach (var item in done)
-                {
-                    Place(column, item, now);
-                }
+                var match = showDone && Matches(item, words);
+                doneParts.Add(Place(item, now, match, wasShown));
+                doneShown += match ? 1 : 0;
             }
 
-            column.HasNotes = open.Count + done.Count > 0;
+            column.HasNotes = openShown + doneShown > 0;
             if (!column.HasNotes)
             {
-                column.Notes.Children.Add(words.Length > 0 ? NoMatchHint() : EmptyHint(list));
+                openParts.Add(words.Length > 0 ? column.NoMatches : column.Empty);
             }
 
-            var openCount = inList.Count(i => !i.Done);
-            column.Count.Text = openCount == 0 ? string.Empty : openCount.ToString(CultureInfo.CurrentCulture);
+            Reconcile(column.Notes, openParts);
+            Reconcile(column.DoneNotes, doneParts);
+
+            // The first heading shown sits at the top of the list; the others keep a gap above them.
+            var first = true;
+            foreach (var part in openParts.Where(p => p.Visibility == Visibility.Visible))
+            {
+                if (part is TextBlock heading && part != column.NoMatches)
+                {
+                    heading.Margin = new Thickness(2, first ? 0 : Ramp.S12, 0, 6);
+                }
+
+                first = false;
+            }
+
+            column.DoneHeader.Visibility = doneShown > 0 ? Visibility.Visible : Visibility.Collapsed;
+            column.DoneHeader.Margin = new Thickness(2, first ? 0 : Ramp.S12, 0, 6);
+            column.Clear.Visibility = words.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            column.Count.Text = open.Count == 0 ? string.Empty : open.Count.ToString(CultureInfo.CurrentCulture);
             shownAny |= column.HasNotes;
         }
 
+        ForgetGoneCards(items);
         var nothing = words.Length > 0 && !shownAny;
         _noMatchesTitle.Text = $"No notes match “{_query}”.";
         _noMatches.Visibility = nothing ? Visibility.Visible : Visibility.Collapsed;
@@ -484,20 +554,119 @@ internal sealed partial class IdeasPage : UserControl
 
         _drawn = items.ToDictionary(i => i.Id, i => (i.List, i.Done));
         UpdateOverdue(items, now);
-        _timeState = TimeState(items, now);
+        _timeGroups = TimeGroups(items, now);
         LayoutColumns();
         SyncPane(items);
         RestoreFocus(focused);
     }
 
-    private void Place(Column column, BoardItem item, DateTimeOffset now)
+    /// <summary>A note's card, shown or (left out by the search) hidden; a new or moved note fades in.</summary>
+    private NoteCard Place(BoardItem item, DateTimeOffset now, bool shown, HashSet<string> wasShown)
     {
-        var card = Card(item, now);
-        column.Notes.Children.Add(card);
-        if (_drawn is not null && (!_drawn.TryGetValue(item.Id, out var was) || was != (item.List, item.Done)))
+        var card = CardFor(item, now, shown, wasShown.Contains(item.Id));
+        card.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        if (shown)
         {
-            Motion.FadeIn(card, 260, rise: 6);
+            _cards[item.Id] = card;
+            if (_drawn is not null && (!_drawn.TryGetValue(item.Id, out var was) || was != (item.List, item.Done)))
+            {
+                Motion.FadeIn(card, 260, rise: 6);
+            }
         }
+
+        return card;
+    }
+
+    /// <summary>
+    /// Makes a panel's children exactly <paramref name="wanted"/>, in order, taking out and putting back as few as
+    /// possible: those already in the right order (the longest such run) stay where they are.
+    /// </summary>
+    internal static void Reconcile(System.Windows.Controls.Panel panel, IReadOnlyList<UIElement> wanted)
+    {
+        var children = panel.Children;
+        if (children.Count == wanted.Count && Enumerable.Range(0, wanted.Count).All(k => children[k] == wanted[k]))
+        {
+            return;
+        }
+
+        var position = new Dictionary<UIElement, int>(wanted.Count);
+        for (var k = 0; k < wanted.Count; k++)
+        {
+            position[wanted[k]] = k;
+        }
+
+        for (var c = children.Count - 1; c >= 0; c--)
+        {
+            if (!position.ContainsKey(children[c]))
+            {
+                children.RemoveAt(c);
+            }
+        }
+
+        var stay = LongestRising(children.Cast<UIElement>().Select(e => position[e]).ToList());
+        for (var c = children.Count - 1; c >= 0; c--)
+        {
+            if (!stay.Contains(position[children[c]]))
+            {
+                children.RemoveAt(c);
+            }
+        }
+
+        for (var k = 0; k < wanted.Count; k++)
+        {
+            if (k < children.Count && children[k] == wanted[k])
+            {
+                continue;
+            }
+
+            if (VisualTreeHelper.GetParent(wanted[k]) is System.Windows.Controls.Panel other)
+            {
+                other.Children.Remove(wanted[k]); // moving from another list
+            }
+
+            children.Insert(k, wanted[k]);
+        }
+    }
+
+    /// <summary>The values of a longest strictly rising subsequence of <paramref name="values"/>.</summary>
+    internal static HashSet<int> LongestRising(IReadOnlyList<int> values)
+    {
+        var tails = new List<int>(); // for each length, where the run of that length with the lowest last value ends
+        var previous = new int[values.Count];
+        for (var k = 0; k < values.Count; k++)
+        {
+            int low = 0, high = tails.Count;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (values[tails[middle]] < values[k])
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+
+            previous[k] = low > 0 ? tails[low - 1] : -1;
+            if (low == tails.Count)
+            {
+                tails.Add(k);
+            }
+            else
+            {
+                tails[low] = k;
+            }
+        }
+
+        var run = new HashSet<int>();
+        for (var k = tails.Count > 0 ? tails[^1] : -1; k >= 0; k = previous[k])
+        {
+            run.Add(values[k]);
+        }
+
+        return run;
     }
 
     private static readonly string[] ReminderGroupNames = ["Overdue", "Today", "Later", "No time"];
@@ -514,25 +683,6 @@ internal sealed partial class IdeasPage : UserControl
         Foreground = brush,
         Margin = new Thickness(2, first ? 0 : Ramp.S12, 0, 6),
     };
-
-    private FrameworkElement DoneHeader(BoardList list, bool canClear, bool first)
-    {
-        var header = new DockPanel { Margin = new Thickness(2, first ? 0 : Ramp.S12, 0, 6), LastChildFill = false };
-        var label = GroupLabel("Done", Theme.Muted, first: true);
-        label.Margin = new Thickness(0);
-        label.VerticalAlignment = VerticalAlignment.Center;
-        header.Children.Add(label);
-        if (canClear)
-        {
-            var clear = new System.Windows.Controls.Button { Style = Look("Board.Link"), Content = "Clear", FontSize = Ramp.Caption, Margin = new Thickness(0, -3, -2, -3), ToolTip = "Delete the ticked-off notes in this list (you can undo it)" };
-            AutomationProperties.SetName(clear, $"Clear done notes in {Theme.ListName(list)}");
-            clear.Click += (_, _) => ClearDone(list, keyboard: clear.IsKeyboardFocused);
-            DockPanel.SetDock(clear, Dock.Right);
-            header.Children.Add(clear);
-        }
-
-        return header;
-    }
 
     /// <summary>An empty list says what to say to fill it (and works as a place to drop a note).</summary>
     private static FrameworkElement EmptyHint(BoardList list)
@@ -587,9 +737,33 @@ internal sealed partial class IdeasPage : UserControl
 
     // ---- search ----
 
-    private void ApplySearch()
+    /// <summary>
+    /// Waits for a pause in typing before filtering, so a long board isn't redrawn on every key. An emptied box shows
+    /// every note again at once.
+    /// </summary>
+    private void OnSearchTyped()
     {
         UpdateSearchTrailing();
+        _searchTimer.Stop();
+        if (_search.Text.Trim().Length == 0)
+        {
+            ApplySearch();
+        }
+        else
+        {
+            _searchTimer.Start();
+        }
+    }
+
+    /// <summary>Applies the search now, without waiting for the pause in typing.</summary>
+    internal void FlushSearch()
+    {
+        _searchTimer.Stop();
+        ApplySearch();
+    }
+
+    private void ApplySearch()
+    {
         var query = _search.Text.Trim();
         if (query == _query)
         {
@@ -631,6 +805,7 @@ internal sealed partial class IdeasPage : UserControl
         }
         else if (e.Key == Key.Enter)
         {
+            FlushSearch();
             e.Handled = FocusFirstResult();
         }
     }
@@ -640,6 +815,7 @@ internal sealed partial class IdeasPage : UserControl
     {
         if (e.Key == Key.Down)
         {
+            FlushSearch();
             e.Handled = FocusFirstResult();
         }
     }
@@ -854,24 +1030,37 @@ internal sealed partial class IdeasPage : UserControl
         AutomationProperties.SetName(_overdue, count == 1 ? "1 reminder is overdue. Show it." : $"{count} reminders are overdue. Show them.");
     }
 
-    /// <summary>What the clock changes on the board: which reminders are overdue, minutes left on soon ones, the day.</summary>
-    private static string TimeState(IReadOnlyList<BoardItem> items, DateTimeOffset now) =>
+    /// <summary>
+    /// What the clock can change about the board's layout: the day, and which reminders are overdue, due later today
+    /// or after. Anything else it changes is a time label (“In 20 min”), which is updated in place.
+    /// </summary>
+    private static string TimeGroups(IReadOnlyList<BoardItem> items, DateTimeOffset now) =>
         now.Date.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + string.Concat(items
-            .Where(i => i.Due is not null && !i.Done)
-            .Select(i => i.Due!.Value - now)
-            .Select(left => left <= TimeSpan.Zero ? "o" : left < TimeSpan.FromHours(1) ? ((int)left.TotalMinutes).ToString(CultureInfo.InvariantCulture) + "," : "l"));
+            .Where(i => i.Due is not null)
+            .Select(i => ReminderGroup(i, now).ToString(CultureInfo.InvariantCulture)));
 
-    private void RefreshIfTimeMoved()
+    /// <summary>The clock's tick (every 30 seconds while the board shows): redraws if a reminder changed group, else updates the times shown.</summary>
+    internal void RefreshIfTimeMoved()
     {
         if (_dragging || _pressAt is not null || _menuOpen)
         {
             return;
         }
 
-        if (TimeState(_board.Items, _now()) != _timeState)
+        var items = _board.Items;
+        var now = _now();
+        if (TimeGroups(items, now) != _timeGroups)
         {
             Refresh();
+            return;
         }
+
+        foreach (var card in _cards.Values)
+        {
+            UpdateDue(card, now);
+        }
+
+        SyncPane(items);
     }
 
     /// <summary>A reminder's time, as on its card: “In 20 min”, “Today 5:00 PM”, “Yesterday 6:00 PM”, “Wed 2 Dec 1:00 PM”.</summary>
@@ -942,7 +1131,23 @@ internal sealed partial class IdeasPage : UserControl
         /// <summary>Outlined to highlight the list, or to show where a dragged note will land.</summary>
         public Border Root { get; } = root;
 
+        /// <summary>The open notes (and, in Reminders, their Overdue / Today / Later headings).</summary>
         public NoteList Notes { get; } = notes;
+
+        /// <summary>The “Done” heading with its “Clear” link, above <see cref="DoneNotes"/>.</summary>
+        public required FrameworkElement DoneHeader { get; init; }
+
+        public required System.Windows.Controls.Button Clear { get; init; }
+
+        public required NoteList DoneNotes { get; init; }
+
+        /// <summary>What an empty list says (what to say to fill it).</summary>
+        public required FrameworkElement Empty { get; init; }
+
+        /// <summary>What a list says when the search leaves none of its notes.</summary>
+        public required FrameworkElement NoMatches { get; init; }
+
+        private Dictionary<int, TextBlock> Headings { get; } = [];
 
         public ScrollViewer Scroll { get; } = scroll;
 
@@ -955,7 +1160,21 @@ internal sealed partial class IdeasPage : UserControl
         /// <summary>Notes are drawn in it (after the search), so it gets a full-width column.</summary>
         public bool HasNotes { get; set; }
 
-        public IEnumerable<NoteCard> Cards => Notes.Children.OfType<NoteCard>();
+        /// <summary>Its notes as shown (the search hides some): the open ones, then the done ones.</summary>
+        public IEnumerable<NoteCard> Cards =>
+            Notes.Children.OfType<NoteCard>().Concat(DoneNotes.Children.OfType<NoteCard>()).Where(c => c.Visibility == Visibility.Visible);
+
+        /// <summary>A reminders heading (<see cref="ReminderGroup"/>): Overdue, Today, Later or No time.</summary>
+        public TextBlock Heading(int group)
+        {
+            if (!Headings.TryGetValue(group, out var heading))
+            {
+                heading = GroupLabel(ReminderGroupNames[group], group == 0 ? Theme.Danger : Theme.Muted, first: false);
+                Headings[group] = heading;
+            }
+
+            return heading;
+        }
     }
 
     /// <summary>A list's notes; screen readers hear a list of note items.</summary>
@@ -969,7 +1188,11 @@ internal sealed partial class IdeasPage : UserControl
 
             protected override string GetClassNameCore() => nameof(NoteList);
 
-            protected override string GetNameCore() => name + " notes";
+            protected override string GetNameCore() => name;
+
+            // Notes the search hides aren't in the list.
+            protected override List<AutomationPeer>? GetChildrenCore() =>
+                base.GetChildrenCore()?.Where(p => p is not UIElementAutomationPeer { Owner.Visibility: not Visibility.Visible }).ToList();
 
             protected override bool IsControlElementCore() => true;
 

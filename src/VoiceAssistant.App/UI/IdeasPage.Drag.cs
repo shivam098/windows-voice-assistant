@@ -256,9 +256,9 @@ internal sealed partial class IdeasPage
                     continue;
                 }
 
-                if (notes.Children[c] is not NoteCard card)
+                if (notes.Children[c] is not NoteCard card || card.Visibility != Visibility.Visible)
                 {
-                    continue; // a heading
+                    continue; // a heading, or a note the search hides
                 }
 
                 if (card.Item.Done)

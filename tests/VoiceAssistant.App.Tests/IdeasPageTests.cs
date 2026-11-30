@@ -112,18 +112,28 @@ public class IdeasPageTests
     {
         Sta.Run(() =>
         {
-            var (_, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
             var search = Named<System.Windows.Controls.TextBox>(host)["Search notes"];
 
+            // It waits for a pause in typing, then filters.
             search.Text = "timer";
             Sta.DoEvents();
+            Assert.Equal(board.Items.Count, AllNotes(host).Count(n => Shown(n.Card)));
+            Sta.Pump(400);
             PageRenderer.Save(host, "search-results");
             var found = AllNotes(host).Where(n => Shown(n.Card)).ToList();
             Assert.Equal(2, found.Count);
             Assert.All(found, n => Assert.Contains("timer", n.Item.Text, StringComparison.OrdinalIgnoreCase));
 
+            // Highlighted in place: the text keeps its place on the card, above “Read more”.
+            var idea = found.Single(n => n.Item.Text.StartsWith("A voice-first", StringComparison.Ordinal)).Card;
+            var more = PageRenderer.Descendants<ButtonBase>(idea).Single(b => b.Content is "Read more");
+            var body = (System.Windows.Controls.Panel)VisualTreeHelper.GetParent(more);
+            Assert.Equal(1, body.Children.IndexOf(more));
+            Assert.Contains(((TextBlock)body.Children[0]).Inlines, i => i is System.Windows.Documents.Run { Text: "timer", Background: not null });
+
             search.Text = "zebra crossing";
-            Sta.DoEvents();
+            page.FlushSearch();
             PageRenderer.Save(host, "search-none");
             Assert.Contains(PageRenderer.Descendants<TextBlock>(host), t => t.Text == "No notes match “zebra crossing”." && Shown(t));
 
@@ -135,8 +145,15 @@ public class IdeasPageTests
             foreach (var query in new[] { "workflow", "\u2764\uFE0F", "ow" })
             {
                 search.Text = query;
-                Sta.DoEvents();
+                page.FlushSearch();
             }
+
+            // A very long note: only an excerpt (more than a card can show) is highlighted, not all of it.
+            board.Add(BoardList.Brainstorm, string.Join(' ', Enumerable.Repeat(BoardScenes.LongIdea, 30)));
+            Sta.DoEvents();
+            search.Text = "e";
+            page.FlushSearch();
+            Assert.InRange(PageRenderer.Descendants<TextBlock>(host).Max(t => t.Inlines.Count), 20, 400);
 
             Press(search, Key.Escape);
             Sta.DoEvents();
@@ -297,6 +314,33 @@ public class IdeasPageTests
     }
 
     [Fact]
+    public void Done_notes_can_be_cleared_from_the_keyboard()
+    {
+        Sta.Run(() =>
+        {
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+
+            // “Clear” is a Tab stop of its own, not inside a list of notes (one Tab stop, arrows inside).
+            var clear = Named<System.Windows.Controls.Button>(host)["Clear done notes in To-do"];
+            Assert.True(Shown(clear) && clear.Focusable && clear.IsTabStop);
+            for (DependencyObject? node = clear; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                Assert.NotEqual(KeyboardNavigationMode.Once, KeyboardNavigation.GetTabNavigation(node));
+            }
+
+            // And in the menu of every note in a list with done notes.
+            static bool Offers(System.Windows.Controls.ContextMenu menu) => menu.Items.OfType<MenuItem>().Any(m => (string)m.Header == "Clear done notes");
+            Assert.False(Offers(page.MenuFor(board.Items.Single(i => i.Text == "Pricing tiers: free, plus and family"))));
+            var menu = page.MenuFor(board.Items.Single(i => i.Text == "Renew passport"));
+            Assert.True(Offers(menu));
+            menu.Items.OfType<MenuItem>().Single(m => (string)m.Header == "Clear done notes").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Sta.DoEvents();
+            Assert.DoesNotContain(board.Items, i => i is { List: BoardList.Todo, Done: true });
+            Assert.True(Shown(Bar(host, "1 done note cleared")));
+        });
+    }
+
+    [Fact]
     public void The_panel_editor_keeps_its_cursor_when_the_note_is_saved()
     {
         Sta.Run(() =>
@@ -352,6 +396,33 @@ public class IdeasPageTests
     }
 
     [Fact]
+    public void The_clock_moves_reminder_times_on_without_redrawing_the_board()
+    {
+        Sta.Run(() =>
+        {
+            var now = BoardScenes.Now;
+            var (page, host, _) = Show(BoardScenes.Mixed(now), PageRenderer.Default, () => now);
+            var cards = AllNotes(host).Select(n => n.Card).ToList();
+            Border Stretch() => AllNotes(host).Single(n => n.Item.Text == "Stretch break").Card;
+            Assert.Contains(PageRenderer.Descendants<TextBlock>(Stretch()), t => t.Text == "In 20 min");
+
+            now = now.AddMinutes(5);
+            page.RefreshIfTimeMoved();
+            Sta.DoEvents();
+            Assert.Contains(PageRenderer.Descendants<TextBlock>(Stretch()), t => t.Text == "In 15 min");
+            Assert.Equal(cards, AllNotes(host).Select(n => n.Card).ToList()); // the same cards: nothing was redrawn
+
+            // Due now: it moves to Overdue (that redraws), and only its card is new.
+            now = now.AddMinutes(16);
+            page.RefreshIfTimeMoved();
+            Sta.DoEvents();
+            Assert.Contains(PageRenderer.Descendants<TextBlock>(Stretch()), t => t.Text == "Today 2:50 PM");
+            Assert.DoesNotContain(Stretch(), cards);
+            Assert.Equal(cards.Count - 1, AllNotes(host).Count(n => cards.Contains(n.Card)));
+        });
+    }
+
+    [Fact]
     public void Every_button_has_a_name_a_screen_reader_can_say()
     {
         Sta.Run(() =>
@@ -383,6 +454,82 @@ public class IdeasPageTests
             Sta.DoEvents();
             Check("the voice phrases");
         });
+    }
+
+    [Fact]
+    public void A_redraw_leaves_the_notes_that_did_not_change_in_place()
+    {
+        Sta.Run(() =>
+        {
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            var renew = board.Items.Single(i => i.Text == "Renew passport");
+            var cards = AllNotes(host).Where(n => n.Item.Id != renew.Id).Select(n => n.Card).ToList();
+
+            // A card taken out of the board and put back loses its inherited font on the way (and its layout with it).
+            var moved = new HashSet<Border>();
+            var font = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(System.Windows.Documents.TextElement.FontFamilyProperty, typeof(Border));
+            foreach (var card in cards)
+            {
+                font.AddValueChanged(card, (sender, _) => moved.Add((Border)sender!));
+            }
+
+            board.SetDone(renew.Id, true);
+            Sta.DoEvents();
+            var search = Named<System.Windows.Controls.TextBox>(host)["Search notes"];
+            search.Text = "voice";
+            page.FlushSearch();
+            search.Text = string.Empty;
+            board.Add(BoardList.Todo, "Water the lawn");
+            Sta.DoEvents();
+            PageRenderer.Layout(host, PageRenderer.Default);
+
+            Assert.Empty(moved);
+            var now = AllNotes(host).Select(n => n.Card).ToHashSet();
+            Assert.All(cards, c => Assert.Contains(c, now));
+        });
+    }
+
+    [Fact]
+    public void Reconcile_moves_only_the_children_that_must_move()
+    {
+        Sta.Run(() =>
+        {
+            var panel = new WatchedPanel();
+            var e = "abcde".ToDictionary(c => c, c => (UIElement)new Border { Name = c.ToString() });
+            void To(string order, params string[] changes)
+            {
+                panel.Changes.Clear();
+                IdeasPage.Reconcile(panel, order.Select(c => e[c]).ToList());
+                Assert.Equal(order, string.Concat(panel.Children.Cast<FrameworkElement>().Select(c => c.Name)));
+                Assert.Equal(changes, panel.Changes);
+            }
+
+            To("abcd", "+a", "+b", "+c", "+d");
+            To("abcd");
+            To("bcda", "-a", "+a"); // one note to the bottom: only it moves
+            To("ebda", "-c", "+e");
+            To("aebd", "-a", "+a");
+            To("dcba", "-e", "-b", "-a", "+c", "+b", "+a");
+        });
+    }
+
+    private sealed class WatchedPanel : StackPanel
+    {
+        public List<string> Changes { get; } = [];
+
+        protected override void OnVisualChildrenChanged(DependencyObject visualAdded, DependencyObject visualRemoved)
+        {
+            base.OnVisualChildrenChanged(visualAdded, visualRemoved);
+            if (visualRemoved is FrameworkElement removed)
+            {
+                Changes.Add("-" + removed.Name);
+            }
+
+            if (visualAdded is FrameworkElement added)
+            {
+                Changes.Add("+" + added.Name);
+            }
+        }
     }
 
     [Fact]
@@ -456,10 +603,10 @@ public class IdeasPageTests
 
     // ---- helpers ----
 
-    private static (IdeasPage Page, FrameworkElement Host, BoardStore Board) Show(BoardStore board, Size size)
+    private static (IdeasPage Page, FrameworkElement Host, BoardStore Board) Show(BoardStore board, Size size, Func<DateTimeOffset>? clock = null)
     {
-        // The tests never touch the real clipboard.
-        var page = new IdeasPage(board, () => BoardScenes.Now) { SetClipboard = _ => { } };
+        // Offscreen the page never counts as visible; and the tests never touch the real clipboard.
+        var page = new IdeasPage(board, clock ?? (() => BoardScenes.Now)) { DrawWhileHidden = true, SetClipboard = _ => { } };
         return (page, PageRenderer.Host(page, size), board);
     }
 

@@ -19,6 +19,14 @@ internal sealed partial class IdeasPage
 {
     private static readonly DropShadowEffect HoverShadow = Frozen(new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Direction = 270, Opacity = 0.14 });
 
+    /// <summary>A card shows a few lines, so its text is cut well past what fits; highlighting the rest would be wasted.</summary>
+    private const int ExcerptLength = 800;
+
+    // Every note's card, kept between redraws: a note that hasn't changed keeps its card and its layout, so a redraw
+    // builds only what changed, and a search re-highlights text in place.
+    private readonly Dictionary<string, NoteCard> _built = [];
+    private System.Windows.Controls.ContextMenu? _cardMenu; // one right-click menu for every card, filled as it opens
+
     private readonly PendingUndo _pending = new();
     private Border _undoBar = null!;
     private TextBlock _undoText = null!;
@@ -30,18 +38,60 @@ internal sealed partial class IdeasPage
     /// <summary>Puts text on the clipboard (tests swap it, so they never touch the real one).</summary>
     internal Action<string> SetClipboard { get; set; } = System.Windows.Clipboard.SetText;
 
+    /// <summary>The note's card: the one already built if the note hasn't changed (brought up to date), or a new one.</summary>
+    private NoteCard CardFor(BoardItem item, DateTimeOffset now, bool shown, bool wasShown)
+    {
+        if (_built.TryGetValue(item.Id, out var card) && card.Item == item && card.Group == ReminderGroup(item, now))
+        {
+            if (!shown)
+            {
+                return card; // brought up to date when it shows again
+            }
+
+            if (!wasShown)
+            {
+                Hover(card, false); // it may have been hidden (by a search) while it was hovered
+            }
+
+            Select(card, item.Id == _openId);
+            if (card.Query != _query)
+            {
+                card.Query = _query;
+                FillCardText(card);
+            }
+
+            UpdateDue(card, now);
+            return card;
+        }
+
+        card = Card(item, now);
+        _built[item.Id] = card;
+        return card;
+    }
+
+    /// <summary>Lets go of the cards of notes that are no longer on the board.</summary>
+    private void ForgetGoneCards(IReadOnlyList<BoardItem> items)
+    {
+        var ids = items.Select(i => i.Id).ToHashSet();
+        foreach (var id in _built.Keys.Where(id => !ids.Contains(id)).ToList())
+        {
+            _built.Remove(id);
+        }
+    }
+
     private NoteCard Card(BoardItem item, DateTimeOffset now)
     {
         var list = item.List;
         var paper = item.Done ? Theme.DoneCard : Theme.ListColours[list];
         var ink = item.Done ? Theme.Muted : Theme.ListInk[list];
+        var card = new NoteCard(item) { Group = ReminderGroup(item, now), Query = _query };
 
         var check = new System.Windows.Controls.CheckBox { Style = Look("Board.Check"), IsChecked = item.Done, Focusable = false, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, Ramp.S8, 0), ToolTip = item.Done ? "Mark not done (Space)" : "Mark done (Space)" };
         AutomationProperties.SetName(check, item.Done ? "Mark not done" : "Mark done");
         check.Click += (_, _) => _board.SetDone(item.Id, check.IsChecked == true);
 
         // The text is cut to a few lines so a long note never takes over its list; “Read more” opens all of it.
-        var text = new TextBlock
+        card.Text = new TextBlock
         {
             FontSize = Ramp.Body,
             LineHeight = Ramp.BodyLine,
@@ -52,19 +102,20 @@ internal sealed partial class IdeasPage
             Foreground = item.Done ? Theme.Muted : Theme.Text,
             TextDecorations = item.Done ? TextDecorations.Strikethrough : null,
         };
-        var shown = Snippet(item.Text, _query);
-        FillText(text, shown, Words(_query));
         var body = new StackPanel();
-        body.Children.Add(text);
+        body.Children.Add(card.Text);
         var more = new System.Windows.Controls.Button { Style = Look("Board.Link"), Content = "Read more", Focusable = false, HorizontalAlignment = System.Windows.HorizontalAlignment.Left, Margin = new Thickness(-4, 2, 0, -2), Visibility = Visibility.Collapsed };
         more.Click += (_, _) => OpenNote(item.Id, focusEditor: false);
         body.Children.Add(more);
-        text.SizeChanged += (_, _) => more.Visibility = IsClamped(text, shown) ? Visibility.Visible : Visibility.Collapsed;
+        card.ReadMore = more;
+        FillCardText(card);
+        card.Text.SizeChanged += (_, _) => UpdateReadMore(card);
 
         if (item.Due is { } due)
         {
             var meta = new WrapPanel { Margin = new Thickness(0, Ramp.S8, 0, -4) };
-            meta.Children.Add(DueChip(item, due, now, ink));
+            meta.Children.Add(DueChip(item, due, now, ink, out var dueText));
+            card.DueText = dueText;
             if (!item.Done && due <= now)
             {
                 var snooze = new System.Windows.Controls.Button { Style = Look("Board.Button"), Foreground = ink, FontSize = Ramp.Caption, Padding = new Thickness(6, 2, 8, 3), Focusable = false, Margin = new Thickness(0, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
@@ -107,34 +158,31 @@ internal sealed partial class IdeasPage
         content.Children.Add(bar);
         content.Children.Add(press);
 
-        var card = new NoteCard(item)
-        {
-            Child = content,
-            Background = paper,
-            BorderBrush = RestEdge(item),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10),
-            Margin = new Thickness(0, 0, 0, Ramp.S8),
-            Focusable = true,
-            FocusVisualStyle = Look("Board.FocusCard"),
-            Cursor = System.Windows.Input.Cursors.Hand,
-            Actions = bar,
-            PressLayer = press,
-        };
+        card.Child = content;
+        card.Background = paper;
+        card.BorderBrush = RestEdge(item);
+        card.BorderThickness = new Thickness(1);
+        card.CornerRadius = new CornerRadius(8);
+        card.Padding = new Thickness(10);
+        card.Margin = new Thickness(0, 0, 0, Ramp.S8);
+        card.Focusable = true;
+        card.FocusVisualStyle = Look("Board.FocusCard");
+        card.Cursor = System.Windows.Input.Cursors.Hand;
+        card.Actions = bar;
+        card.PressLayer = press;
         AutomationProperties.SetName(card, CardName(item, now));
         AutomationProperties.SetHelpText(card, "Enter opens it. Space marks it done. Delete deletes it. Ctrl+Up and Ctrl+Down move it.");
         card.Open = () => OpenNote(item.Id, focusEditor: true);
         card.ToggleDone = () => _board.SetDone(item.Id, !item.Done);
         menuButton.Click += (_, _) => OpenMenu(card, menuButton);
-        card.ContextMenu = NewMenu();
-        card.ContextMenuOpening += (_, _) => FillMenu(card.ContextMenu, item);
+        _cardMenu ??= NewMenu();
+        card.ContextMenu = _cardMenu;
+        card.ContextMenuOpening += (_, _) => FillMenu(_cardMenu, card.Item);
         card.MouseEnter += (_, _) => Hover(card, true);
         card.MouseLeave += (_, _) => Hover(card, card.IsKeyboardFocusWithin);
         card.IsKeyboardFocusWithinChanged += (_, _) => Hover(card, card.IsKeyboardFocusWithin || card.IsMouseOver);
         card.KeyDown += (_, e) => OnCardKey(card, e);
         WirePointer(card);
-        _cards[item.Id] = card;
         if (item.Id == _openId)
         {
             Select(card, true);
@@ -152,7 +200,7 @@ internal sealed partial class IdeasPage
     }
 
     /// <summary>A reminder's time: red when overdue, accent when it's later today, quiet otherwise.</summary>
-    private static Border DueChip(BoardItem item, DateTimeOffset due, DateTimeOffset now, WpfBrush ink)
+    private static Border DueChip(BoardItem item, DateTimeOffset due, DateTimeOffset now, WpfBrush ink, out TextBlock text)
     {
         var overdue = !item.Done && due <= now;
         var today = !item.Done && !overdue && due.Date == now.Date;
@@ -163,8 +211,8 @@ internal sealed partial class IdeasPage
         var label = DueLabel(due, now);
         var row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
         row.Children.Add(Icon(overdue ? Glyphs.Warning : Glyphs.Clock, 11, fore, new Thickness(0, 1, 5, 0)));
-        var text = new TextBlock { Text = label, FontSize = Ramp.Caption, Foreground = fore, FontWeight = overdue ? FontWeights.SemiBold : FontWeights.Normal };
-        AutomationProperties.SetName(text, (overdue ? "Overdue, was due " : "Due ") + LowerFirst(label));
+        text = new TextBlock { Text = label, FontSize = Ramp.Caption, Foreground = fore, FontWeight = overdue ? FontWeights.SemiBold : FontWeights.Normal };
+        AutomationProperties.SetName(text, DueName(item, due, now, label));
         row.Children.Add(text);
         return new Border
         {
@@ -178,18 +226,42 @@ internal sealed partial class IdeasPage
         };
     }
 
+    private static string DueName(BoardItem item, DateTimeOffset due, DateTimeOffset now, string label) =>
+        (!item.Done && due <= now ? "Overdue, was due " : "Due ") + LowerFirst(label);
+
+    /// <summary>Brings a reminder's time label up to date as the clock moves on (“In 20 min” becomes “In 19 min”).</summary>
+    private static void UpdateDue(NoteCard card, DateTimeOffset now)
+    {
+        if (card.Item.Due is not { } due || card.DueText is not { } text)
+        {
+            return;
+        }
+
+        var label = DueLabel(due, now);
+        if (text.Text == label)
+        {
+            return;
+        }
+
+        text.Text = label;
+        AutomationProperties.SetName(text, DueName(card.Item, due, now, label));
+        AutomationProperties.SetName(card, CardName(card.Item, now));
+    }
+
     private static string CardName(BoardItem item, DateTimeOffset now)
     {
         var name = item.Text;
         if (item.Due is { } due)
         {
-            name += (!item.Done && due <= now ? ". Overdue, was due " : ". Due ") + LowerFirst(DueLabel(due, now));
+            name += ". " + DueName(item, due, now, DueLabel(due, now));
         }
 
         return item.Done ? name + ". Done" : name;
     }
 
     private static WpfBrush RestEdge(BoardItem item) => item.Done ? Theme.DoneEdge : Theme.ListEdges[item.List];
+
+    private static WpfBrush HoverEdge(BoardItem item) => item.Done ? Theme.Muted : Theme.ListInk[item.List];
 
     /// <summary>Hover (or keyboard focus): the quick actions show, the outline darkens and the note lifts a little.</summary>
     private void Hover(NoteCard card, bool on)
@@ -202,36 +274,81 @@ internal sealed partial class IdeasPage
         card.Effect = on && !_dragging ? HoverShadow : null;
         if (card.Item.Id != _openId)
         {
-            card.BorderBrush = on ? (card.Item.Done ? Theme.Muted : Theme.ListInk[card.Item.List]) : RestEdge(card.Item);
+            card.BorderBrush = on ? HoverEdge(card.Item) : RestEdge(card.Item);
         }
     }
 
     /// <summary>The note open in the panel has an accent outline.</summary>
     private void Select(NoteCard card, bool selected)
     {
-        card.BorderBrush = selected ? Theme.Accent : card.IsMouseOver ? Theme.ListInk[card.Item.List] : RestEdge(card.Item);
+        card.BorderBrush = selected ? Theme.Accent : card.IsMouseOver || card.IsKeyboardFocusWithin ? HoverEdge(card.Item) : RestEdge(card.Item);
         card.BorderThickness = new Thickness(selected ? 2 : 1);
         card.Padding = new Thickness(selected ? 9 : 10);
     }
 
     private void SelectOpenNote()
     {
-        foreach (var card in _cards.Values)
+        foreach (var card in _built.Values)
         {
             Select(card, card.Item.Id == _openId);
         }
     }
 
-    /// <summary>The text with search words highlighted.</summary>
-    private static void FillText(TextBlock block, string text, string[] words)
+    /// <summary>
+    /// The card's text: the start of the note (or, while searching, from a little before the first match), cut well
+    /// past what the card can show, with the search words highlighted.
+    /// </summary>
+    private static void FillCardText(NoteCard card)
+    {
+        var shown = Snippet(card.Item.Text, card.Query);
+        var excerpt = Excerpt(shown);
+        card.Cut = excerpt.Length < shown.Length;
+        card.Shown = excerpt;
+        var words = Words(card.Query);
+
+        // A card's first highlight turns its plain text into runs, which is slow while it's on the board (a couple of
+        // milliseconds a note, so a long board stalls on the first search); taken off the card for that, it's quick.
+        if (words.Length > 0 && !card.HasRuns && card.Parent is not null && card.Text.Parent is System.Windows.Controls.Panel body)
+        {
+            var at = body.Children.IndexOf(card.Text);
+            body.Children.RemoveAt(at);
+            card.HasRuns = FillText(card.Text, excerpt, words);
+            body.Children.Insert(at, card.Text);
+        }
+        else
+        {
+            card.HasRuns |= FillText(card.Text, excerpt, words);
+        }
+
+        UpdateReadMore(card);
+    }
+
+    internal static string Excerpt(string text)
+    {
+        if (text.Length <= ExcerptLength)
+        {
+            return text;
+        }
+
+        var end = char.IsHighSurrogate(text[ExcerptLength - 1]) ? ExcerptLength - 1 : ExcerptLength;
+        return text[..end];
+    }
+
+    /// <summary>“Read more” shows when the note has more than the card shows.</summary>
+    private static void UpdateReadMore(NoteCard card) =>
+        card.ReadMore.Visibility = card.Cut || IsClamped(card.Text, card.Shown) ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>The text with search words highlighted; true if that took runs (it has highlights).</summary>
+    private static bool FillText(TextBlock block, string text, string[] words)
     {
         var hits = words.SelectMany(w => Hits(text, w)).OrderBy(h => h.Start).ToList();
         if (hits.Count == 0)
         {
             block.Text = text;
-            return;
+            return false;
         }
 
+        block.Inlines.Clear();
         var at = 0;
         foreach (var (start, length) in hits)
         {
@@ -253,6 +370,8 @@ internal sealed partial class IdeasPage
         {
             block.Inlines.Add(new Run(text[at..]));
         }
+
+        return true;
     }
 
     private static IEnumerable<(int Start, int Length)> Hits(string text, string word)
@@ -306,6 +425,8 @@ internal sealed partial class IdeasPage
         {
             MaxTextWidth = block.ActualWidth,
             LineHeight = block.LineHeight,
+            // One line past what the card shows is enough to know; a long note isn't laid out to its end.
+            MaxLineCount = (int)Math.Round(block.MaxHeight / block.LineHeight) + 1,
         };
         return formatted.Height > block.MaxHeight + 0.5;
     }
@@ -479,6 +600,12 @@ internal sealed partial class IdeasPage
 
         menu.Items.Add(new Separator { Style = Look("Board.MenuSeparator") });
         menu.Items.Add(MenuEntry("Delete", "Del", Glyphs.Delete, () => Delete(item)));
+
+        // The same as the list's “Clear” link (under its Done heading), for when that's out of reach.
+        if (_showDone.IsChecked == true && _query.Length == 0 && _board.Items.Any(i => i.List == item.List && i.Done))
+        {
+            menu.Items.Add(MenuEntry("Clear done notes", null, null, () => ClearDone(item.List, keyboard: false)));
+        }
     }
 
     private MenuItem MenuEntry(string header, string? keys, object? icon, Action? click)
@@ -709,6 +836,28 @@ internal sealed partial class IdeasPage
         }
 
         public BoardItem Item { get; }
+
+        /// <summary>Its reminder group (<see cref="ReminderGroup"/>) when drawn: its look changes when that does.</summary>
+        public int Group { get; init; }
+
+        /// <summary>The search its text is highlighted for.</summary>
+        public string Query { get; set; } = string.Empty;
+
+        public TextBlock Text { get; set; } = null!;
+
+        /// <summary>The text the card shows: the start of the note (or a search snippet), cut to an excerpt.</summary>
+        public string Shown { get; set; } = string.Empty;
+
+        /// <summary>The excerpt leaves part of the note out.</summary>
+        public bool Cut { get; set; }
+
+        /// <summary>Its text has been highlighted (made of runs) at least once.</summary>
+        public bool HasRuns { get; set; }
+
+        public FrameworkElement ReadMore { get; set; } = null!;
+
+        /// <summary>A reminder's time label, kept up to date by the clock.</summary>
+        public TextBlock? DueText { get; set; }
 
         public Action? Open { get; set; }
 

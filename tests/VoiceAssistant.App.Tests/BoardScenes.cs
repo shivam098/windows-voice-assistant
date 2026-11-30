@@ -61,6 +61,45 @@ internal static class BoardScenes
     /// <summary>Nothing on the board yet.</summary>
     public static BoardStore Empty(DateTimeOffset now) => new(null, () => now);
 
+    /// <summary>
+    /// A board of a given size for timing: notes of mixed length in every list (every tenth a 150-word idea), some done,
+    /// and reminders from two hours ago to eight hours ahead (several due within the hour).
+    /// </summary>
+    public static BoardStore Sized(int count, DateTimeOffset now)
+    {
+        var (board, at) = NewBoard(now);
+        string[] subjects = ["voice game", "photo search", "kitchen timer", "reading list", "travel plan", "budget sheet", "garden log", "bike repair", "team offsite", "birthday plan"];
+        string[] angles = ["for kids", "with offline mode", "that works by voice", "for the weekend", "with a weekly summary"];
+        for (var n = 0; n < count; n++)
+        {
+            at(-(n * 37));
+            var list = (n % 20) switch { < 8 => BoardList.Ideas, < 12 => BoardList.Brainstorm, < 17 => BoardList.Todo, _ => BoardList.Reminders };
+            var text = $"{subjects[n % subjects.Length]} {angles[n % angles.Length]}";
+            text = n % 10 == 0 ? LongIdea : n % 3 == 0 ? text + ", and a longer second thought so the note takes two or three lines" : text;
+            if (list == BoardList.Reminders)
+            {
+                board.Add(list, text, now.AddMinutes(((n * 53) % 600) - 120));
+            }
+            else if (board.Add(list, text) is var item && n % 7 == 6)
+            {
+                Done(board, item);
+            }
+        }
+
+        return board;
+    }
+
+    /// <summary>One very long note (20,000 characters, as a long dictation pasted in) among a few short ones.</summary>
+    public static BoardStore Huge(DateTimeOffset now)
+    {
+        var (board, at) = NewBoard(now);
+        at(-60);
+        board.Add(BoardList.Todo, "Renew passport");
+        board.Add(BoardList.Brainstorm, "Pricing tiers: free, plus and family");
+        board.Add(BoardList.Ideas, string.Join(' ', Enumerable.Repeat(LongIdea, (20_000 / LongIdea.Length) + 1))[..20_000]);
+        return board;
+    }
+
     /// <summary>46 notes: enough that every list scrolls.</summary>
     public static BoardStore Many(DateTimeOffset now)
     {

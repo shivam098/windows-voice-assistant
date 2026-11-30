@@ -37,4 +37,18 @@ internal static class Sta
     /// <summary>Lets queued work (board refreshes, layout) run.</summary>
     public static void DoEvents() =>
         Dispatcher.CurrentDispatcher.Invoke(static () => { }, DispatcherPriority.Background);
+
+    /// <summary>Runs the dispatcher (its timers too) for a while.</summary>
+    public static void Pump(int milliseconds)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            frame.Continue = false;
+        };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    }
 }

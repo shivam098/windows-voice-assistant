@@ -23,7 +23,7 @@ jobs:
       - name: Idea board tests
         run: dotnet test tests/VoiceAssistant.Board.Tests -c Release
       - name: Idea board page renders (offscreen)
-        run: dotnet test tests/VoiceAssistant.App.Tests -c Release
+        run: dotnet test tests/VoiceAssistant.App.Tests -c Release --filter "Category!=Performance"
         env:
           IDEA_BOARD_RENDERS: ${{ runner.temp }}/idea-board-renders
       - name: Upload the page renders
