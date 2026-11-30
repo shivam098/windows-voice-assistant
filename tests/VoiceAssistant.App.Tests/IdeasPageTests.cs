@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -232,6 +233,60 @@ public class IdeasPageTests
     }
 
     [Fact]
+    public void A_held_key_acts_once_and_one_undo_brings_back_everything_removed_while_its_bar_is_up()
+    {
+        Sta.Run(() =>
+        {
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            Border Card(string text) => AllNotes(host).Single(n => n.Item.Text == text).Card;
+            var renew = board.Items.Single(i => i.Text == "Renew passport");
+
+            // Delete, held: the first press deletes; the repeats (on the next note, which now has the focus) don't.
+            Press(Card("Renew passport"), Key.Delete);
+            Sta.DoEvents();
+            Press(Card("Reply to the design review comments"), Key.Delete, repeat: true);
+            Press(Card("Reply to the design review comments"), Key.Delete, repeat: true);
+            Sta.DoEvents();
+            Assert.DoesNotContain(board.Items, i => i.Id == renew.Id);
+            Assert.Contains(board.Items, i => i.Text == "Reply to the design review comments");
+
+            // Space, held: one note ticked off, not the next.
+            Press(Card("Reply to the design review comments"), Key.Space);
+            Sta.DoEvents();
+            Press(Card("Book a table for Friday dinner"), Key.Space, repeat: true);
+            Sta.DoEvents();
+            Assert.True(board.Items.Single(i => i.Text == "Reply to the design review comments").Done);
+            Assert.False(board.Items.Single(i => i.Text == "Book a table for Friday dinner").Done);
+            var expected = board.Items.Append(renew).OrderBy(i => i.Id).ToList();
+
+            // More deletes and a clear while the bar is up join the same undo.
+            Press(Card("Book a table for Friday dinner"), Key.Delete);
+            Sta.DoEvents();
+            Assert.True(Shown(Bar(host, "2 notes deleted")));
+            Named<System.Windows.Controls.Button>(host)["Clear done notes in To-do"].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Sta.DoEvents();
+            Assert.DoesNotContain(board.Items, i => i.List == BoardList.Todo);
+            Assert.True(Shown(Bar(host, "4 notes deleted")));
+
+            // Notices (a copy, or a copy that failed) never take the undo away.
+            var copied = new List<string>();
+            page.SetClipboard = copied.Add;
+            ClickCardAction(Card("Pay rent"), "Copy text (Ctrl+C)");
+            Assert.Equal(["Pay rent"], copied);
+            Assert.True(Shown(Bar(host, "Copied")));
+            page.SetClipboard = _ => throw new System.Runtime.InteropServices.ExternalException("in use");
+            ClickCardAction(Card("Pay rent"), "Copy text (Ctrl+C)");
+            Assert.True(Shown(Bar(host, "Couldn't copy: another app is using the clipboard. Try again.")));
+            Assert.True(Shown(Bar(host, "4 notes deleted")));
+            PageRenderer.Save(host, "undo-bar-with-notice");
+
+            Named<System.Windows.Controls.Button>(host)["Undo"].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Sta.DoEvents();
+            Assert.Equal(expected, board.Items.OrderBy(i => i.Id).ToList());
+        });
+    }
+
+    [Fact]
     public void Other_states_render()
     {
         Sta.Run(() =>
@@ -302,7 +357,8 @@ public class IdeasPageTests
 
     private static (IdeasPage Page, FrameworkElement Host, BoardStore Board) Show(BoardStore board, Size size)
     {
-        var page = new IdeasPage(board, () => BoardScenes.Now);
+        // The tests never touch the real clipboard.
+        var page = new IdeasPage(board, () => BoardScenes.Now) { SetClipboard = _ => { } };
         return (page, PageRenderer.Host(page, size), board);
     }
 
@@ -361,21 +417,57 @@ public class IdeasPageTests
         return true;
     }
 
+    /// <summary>The message in a floating bar at the bottom of the board (“Note deleted”, “Copied”).</summary>
+    private static TextBlock Bar(DependencyObject root, string message) =>
+        PageRenderer.Descendants<TextBlock>(root).Single(t => t.Text == message);
+
+    /// <summary>Clicks one of a note's quick actions (shown on hover).</summary>
+    private static void ClickCardAction(Border card, string name)
+    {
+        PageRenderer.Descendants<ButtonBase>(card).Single(b => AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Sta.DoEvents();
+    }
+
     private static void Type(System.Windows.Controls.TextBox box, string text)
     {
         box.Text = text;
         Press(box, Key.Enter);
     }
 
-    /// <summary>A key press as the input system raises it: the tunnelling preview, then the bubbling event.</summary>
-    private static void Press(UIElement target, Key key)
+    /// <summary>
+    /// A key press as the input system raises it: the tunnelling preview, then the bubbling event. With
+    /// <paramref name="repeat"/>, the repeats Windows sends while a key is held down.
+    /// </summary>
+    private static void Press(UIElement target, Key key, bool repeat = false)
     {
         var source = new FakeSource();
-        var preview = new System.Windows.Input.KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        System.Windows.Input.KeyEventArgs Args(RoutedEvent routed)
+        {
+            var args = new System.Windows.Input.KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = routed };
+            if (repeat)
+            {
+                // Only the input system sets it (internally).
+                var set = typeof(System.Windows.Input.KeyEventArgs).GetMethod("SetRepeat", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (set is not null)
+                {
+                    set.Invoke(args, [true]);
+                }
+                else
+                {
+                    typeof(System.Windows.Input.KeyEventArgs).GetField("_isRepeat", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(args, true);
+                }
+
+                Assert.True(args.IsRepeat);
+            }
+
+            return args;
+        }
+
+        var preview = Args(Keyboard.PreviewKeyDownEvent);
         target.RaiseEvent(preview);
         if (!preview.Handled)
         {
-            target.RaiseEvent(new System.Windows.Input.KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+            target.RaiseEvent(Args(Keyboard.KeyDownEvent));
         }
     }
 

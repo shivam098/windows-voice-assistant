@@ -19,13 +19,16 @@ internal sealed partial class IdeasPage
 {
     private static readonly DropShadowEffect HoverShadow = Frozen(new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Direction = 270, Opacity = 0.14 });
 
+    private readonly PendingUndo _pending = new();
     private Border _undoBar = null!;
     private TextBlock _undoText = null!;
-    private System.Windows.Controls.Button _undoButton = null!;
-    private readonly DispatcherTimer _undoTimer = new();
-    private Action? _undoAction;
-    private string? _undoNote; // the note an undo brings back, to give it focus
-    private bool _hidingBar;
+    private Toast _undoToast = null!;
+    private Border _noticeBar = null!;
+    private TextBlock _noticeText = null!;
+    private Toast _noticeToast = null!;
+
+    /// <summary>Puts text on the clipboard (tests swap it, so they never touch the real one).</summary>
+    internal Action<string> SetClipboard { get; set; } = System.Windows.Clipboard.SetText;
 
     private NoteCard Card(BoardItem item, DateTimeOffset now)
     {
@@ -327,11 +330,8 @@ internal sealed partial class IdeasPage
         var text = _board.Items.FirstOrDefault(i => i.Id == item.Id)?.Text ?? item.Text;
         try
         {
-            System.Windows.Clipboard.SetText(text);
-            if (_undoAction is null)
-            {
-                ShowNotice("Copied"); // a pending undo keeps its bar
-            }
+            SetClipboard(text);
+            ShowNotice("Copied");
         }
         catch (System.Runtime.InteropServices.ExternalException)
         {
@@ -356,7 +356,7 @@ internal sealed partial class IdeasPage
         }
 
         _board.Remove(copy.Id);
-        ShowUndo("Note deleted", () => _board.Restore(copy), copy.Id);
+        OfferUndo([copy], cleared: false);
         if (fromPane)
         {
             Dispatcher.BeginInvoke(() => FocusListAt(copy.List, index), DispatcherPriority.Input);
@@ -365,7 +365,7 @@ internal sealed partial class IdeasPage
 
     private void ClearDone(BoardList list, bool keyboard)
     {
-        var done = _board.Items.Where(i => i.List == list && i.Done).ToList();
+        var done = _board.Items.Where(i => i.List == list && i.Done).OrderByDescending(i => i.Created).ToList();
         if (done.Count == 0)
         {
             return;
@@ -377,7 +377,7 @@ internal sealed partial class IdeasPage
         }
 
         _board.Remove(done.Select(i => i.Id));
-        ShowUndo(done.Count == 1 ? "1 done note cleared" : $"{done.Count} done notes cleared", () => _board.Restore(done));
+        OfferUndo(done, cleared: true);
         if (keyboard)
         {
             Dispatcher.BeginInvoke(() => FocusListAt(list, 0), DispatcherPriority.Input);
@@ -494,45 +494,42 @@ internal sealed partial class IdeasPage
         return entry;
     }
 
-    // ---- undo bar ----
+    // ---- undo bar and notices ----
 
-    private void BuildUndoBar()
+    /// <summary>
+    /// The floating bars at the bottom of the board: a short notice (“Copied”) above the undo bar (“Note deleted ·
+    /// Undo”). They're separate, so a notice never takes the chance to undo away.
+    /// </summary>
+    private FrameworkElement BuildBars()
     {
         _undoText = new TextBlock { FontSize = Ramp.Control, Foreground = Theme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Ramp.S4, 0, Ramp.S12, 0) };
         AutomationProperties.SetLiveSetting(_undoText, AutomationLiveSetting.Assertive);
         var undoContent = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
         undoContent.Children.Add(Icon(Glyphs.Undo, 12, Theme.Accent, new Thickness(0, 1, 6, 0)));
         undoContent.Children.Add(new TextBlock { Text = "Undo", FontWeight = FontWeights.SemiBold });
-        _undoButton = new System.Windows.Controls.Button { Style = Look("Board.Link"), Content = undoContent, Padding = new Thickness(Ramp.S8, Ramp.S4, 10, Ramp.S4), ToolTip = "Undo (Ctrl+Z)" };
-        AutomationProperties.SetName(_undoButton, "Undo");
-        _undoButton.Click += (_, _) => Undo();
+        var undo = new System.Windows.Controls.Button { Style = Look("Board.Link"), Content = undoContent, Padding = new Thickness(Ramp.S8, Ramp.S4, 10, Ramp.S4), ToolTip = "Undo (Ctrl+Z)" };
+        AutomationProperties.SetName(undo, "Undo");
+        undo.Click += (_, _) => Undo();
         var dismiss = IconButton(Glyphs.Close, "Dismiss", 10, 26);
         dismiss.Margin = new Thickness(Ramp.S4, 0, 0, 0);
         dismiss.Click += (_, _) => HideUndo();
         var row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
         row.Children.Add(_undoText);
-        row.Children.Add(_undoButton);
+        row.Children.Add(undo);
         row.Children.Add(dismiss);
         _undoBar = Elevated(row, new Thickness(Ramp.S12, 5, 5, 5));
-        _undoBar.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
-        _undoBar.VerticalAlignment = VerticalAlignment.Bottom;
-        _undoBar.Margin = new Thickness(0, 0, 0, Ramp.S16);
-        _undoBar.Visibility = Visibility.Collapsed;
-        // It stays while you point at it or tab into it.
-        _undoBar.MouseEnter += (_, _) => _undoTimer.Stop();
-        _undoBar.MouseLeave += (_, _) => RestartUndoTimer();
-        _undoBar.IsKeyboardFocusWithinChanged += (_, _) =>
-        {
-            if (_undoBar.IsKeyboardFocusWithin)
-            {
-                _undoTimer.Stop();
-            }
-            else
-            {
-                RestartUndoTimer();
-            }
-        };
-        _undoTimer.Tick += (_, _) => HideUndo();
+        _undoBar.Margin = new Thickness(0, Ramp.S8, 0, 0); // the gap under a notice
+        _undoToast = new Toast(_undoBar, HideUndo);
+
+        _noticeText = new TextBlock { FontSize = Ramp.Control, Foreground = Theme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Ramp.S4, 0, Ramp.S4, 0) };
+        AutomationProperties.SetLiveSetting(_noticeText, AutomationLiveSetting.Polite);
+        _noticeBar = Elevated(_noticeText, new Thickness(Ramp.S12, 9, Ramp.S12, 9));
+        _noticeToast = new Toast(_noticeBar, () => _noticeToast.Hide());
+
+        var bars = new StackPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, Ramp.S16) };
+        bars.Children.Add(_noticeBar);
+        bars.Children.Add(_undoBar);
+        return bars;
     }
 
     /// <summary>A white floating card with a soft shadow (the shadow is its own layer, so text stays crisp).</summary>
@@ -543,85 +540,59 @@ internal sealed partial class IdeasPage
         var layers = new Grid();
         layers.Children.Add(shadow);
         layers.Children.Add(face);
-        return new Border { Child = layers };
+        return new Border { Child = layers, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     }
 
-    private void ShowUndo(string message, Action undo, string? note = null)
+    /// <summary>
+    /// Offers to put back notes just deleted or cleared. While the bar is up, more deletes join it (“3 notes deleted”),
+    /// and one Undo brings them all back.
+    /// </summary>
+    private void OfferUndo(IReadOnlyList<BoardItem> notes, bool cleared)
     {
-        _undoAction = undo;
-        _undoNote = note;
-        _undoButton.Visibility = Visibility.Visible;
-        ShowBar(message, TimeSpan.FromSeconds(6));
+        _pending.Add(notes, cleared);
+        _undoText.Text = _pending.Message;
+        _undoToast.Show(TimeSpan.FromSeconds(6));
+        Announce(_undoText);
     }
 
+    /// <summary>A short message that goes by itself (and leaves any chance to undo alone).</summary>
     private void ShowNotice(string message)
     {
-        _undoAction = null;
-        _undoButton.Visibility = Visibility.Collapsed;
-        ShowBar(message, TimeSpan.FromSeconds(2.5));
+        _noticeText.Text = message;
+        _noticeToast.Show(TimeSpan.FromSeconds(2.5));
+        Announce(_noticeText);
     }
 
-    private void ShowBar(string message, TimeSpan time)
+    private static void Announce(TextBlock text)
     {
-        _undoText.Text = message;
-        // Shown, or fading out (a new message cancels the fade so the bar doesn't vanish under it).
-        var fading = _undoBar.Visibility == Visibility.Visible && _hidingBar;
-        if (fading)
-        {
-            _undoBar.BeginAnimation(OpacityProperty, null);
-            _undoBar.Opacity = 1;
-            _hidingBar = false;
-        }
-        else if (_undoBar.Visibility != Visibility.Visible)
-        {
-            _undoBar.Visibility = Visibility.Visible;
-            Motion.FadeIn(_undoBar, 180, rise: 8);
-        }
-
-        _undoTimer.Interval = time;
-        RestartUndoTimer();
-        var peer = UIElementAutomationPeer.FromElement(_undoText) ?? UIElementAutomationPeer.CreatePeerForElement(_undoText);
+        var peer = UIElementAutomationPeer.FromElement(text) ?? UIElementAutomationPeer.CreatePeerForElement(text);
         peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-    }
-
-    private void RestartUndoTimer()
-    {
-        _undoTimer.Stop();
-        if (_undoBar.Visibility == Visibility.Visible && !_undoBar.IsMouseOver && !_undoBar.IsKeyboardFocusWithin)
-        {
-            _undoTimer.Start();
-        }
     }
 
     private void HideUndo()
     {
-        _undoTimer.Stop();
-        _undoAction = null;
-        _undoNote = null;
+        _pending.Clear();
         if (_undoBar.IsKeyboardFocusWithin)
         {
             // Focus goes back to the board, not to the window around the page.
             FocusBoard();
         }
 
-        _hidingBar = true;
-        Motion.FadeOut(_undoBar, () =>
-        {
-            if (_hidingBar)
-            {
-                _hidingBar = false;
-                _undoBar.Visibility = Visibility.Collapsed;
-            }
-        }, 120);
+        _undoToast.Hide();
     }
 
     private void Undo()
     {
-        var undo = _undoAction;
-        var note = _undoNote;
+        if (_pending.IsEmpty)
+        {
+            return;
+        }
+
+        var notes = _pending.Notes.ToList();
+        var note = _pending.Last;
         var keyboard = _undoBar.IsKeyboardFocusWithin;
         HideUndo();
-        undo?.Invoke();
+        _board.Restore(notes);
         if (keyboard && note is not null)
         {
             // After the redraw, on the note that came back.
@@ -653,6 +624,75 @@ internal sealed partial class IdeasPage
     {
         freezable.Freeze();
         return freezable;
+    }
+
+    /// <summary>A floating bar that fades in, then goes by itself after a while (not while it's pointed at or focused).</summary>
+    private sealed class Toast
+    {
+        private readonly DispatcherTimer _timer = new();
+        private bool _hiding;
+
+        public Toast(Border bar, Action timedOut)
+        {
+            Bar = bar;
+            _timer.Tick += (_, _) =>
+            {
+                _timer.Stop();
+                timedOut();
+            };
+            bar.MouseEnter += (_, _) => _timer.Stop();
+            bar.MouseLeave += (_, _) => Restart();
+            bar.IsKeyboardFocusWithinChanged += (_, _) => Restart();
+        }
+
+        public Border Bar { get; }
+
+        public void Show(TimeSpan time)
+        {
+            if (Bar.Visibility == Visibility.Visible && _hiding)
+            {
+                // Fading out: a new message cancels the fade, so the bar doesn't vanish under it.
+                Bar.BeginAnimation(UIElement.OpacityProperty, null);
+                Bar.Opacity = 1;
+            }
+            else if (Bar.Visibility != Visibility.Visible)
+            {
+                Bar.Visibility = Visibility.Visible;
+                Motion.FadeIn(Bar, 180, rise: 8);
+            }
+
+            _hiding = false;
+            _timer.Interval = time;
+            Restart();
+        }
+
+        public void Hide()
+        {
+            _timer.Stop();
+            if (Bar.Visibility != Visibility.Visible || _hiding)
+            {
+                return;
+            }
+
+            _hiding = true;
+            Motion.FadeOut(Bar, () =>
+            {
+                if (_hiding)
+                {
+                    _hiding = false;
+                    Bar.Visibility = Visibility.Collapsed;
+                }
+            }, 120);
+        }
+
+        private void Restart()
+        {
+            _timer.Stop();
+            if (Bar.Visibility == Visibility.Visible && !_hiding && !Bar.IsMouseOver && !Bar.IsKeyboardFocusWithin)
+            {
+                _timer.Start();
+            }
+        }
     }
 
     /// <summary>A sticky note on the board: opens on Enter or a click, ticks off with Space; drag it to move it.</summary>

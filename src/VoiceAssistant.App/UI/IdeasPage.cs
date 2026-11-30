@@ -147,9 +147,9 @@ internal sealed partial class IdeasPage : UserControl
         BuildPane();
         Grid.SetColumn(_pane, 1);
         _body.Children.Add(_pane);
-        BuildUndoBar();
-        Grid.SetColumnSpan(_undoBar, 2);
-        _body.Children.Add(_undoBar);
+        var bars = BuildBars();
+        Grid.SetColumnSpan(bars, 2);
+        _body.Children.Add(bars);
         Grid.SetRow(_body, 1);
         root.Children.Add(_body);
         Content = root;
@@ -664,9 +664,13 @@ internal sealed partial class IdeasPage : UserControl
             FocusSearch();
             e.Handled = true;
         }
-        else if (ctrl && e.Key == Key.Z && _undoAction is not null && !IsInside<TextBoxBase>(e.OriginalSource))
+        else if (ctrl && e.Key == Key.Z && !_pending.IsEmpty && !IsInside<TextBoxBase>(e.OriginalSource))
         {
-            Undo();
+            if (!e.IsRepeat)
+            {
+                Undo();
+            }
+
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
@@ -699,6 +703,15 @@ internal sealed partial class IdeasPage : UserControl
 
         var item = card.Item;
         var ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+
+        // A key held down repeats. Each delete or tick moves the focus on to the next note, so a held Delete or Space
+        // would run down the whole list: only the first press counts (moving with the arrows may repeat).
+        if (e.IsRepeat && (e.Key is Key.Delete or Key.Space or Key.Enter || (ctrl && e.Key == Key.C)))
+        {
+            e.Handled = true;
+            return;
+        }
+
         switch (e.Key)
         {
             case Key.Enter:

@@ -85,10 +85,14 @@ internal sealed partial class IdeasPage
         {
             if (e.Key == Key.Enter)
             {
-                SaveEditor();
-                if (_openId is not null && _cards.TryGetValue(_openId, out var card))
+                // Held (it opened this note from its card), Enter would bounce between the card and the editor.
+                if (!e.IsRepeat)
                 {
-                    FocusCard(card);
+                    SaveEditor();
+                    if (_openId is not null && _cards.TryGetValue(_openId, out var card))
+                    {
+                        FocusCard(card);
+                    }
                 }
 
                 e.Handled = true;
