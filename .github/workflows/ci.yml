@@ -22,6 +22,17 @@ jobs:
         run: dotnet test tests/VoiceAssistant.Core.Tests -c Release
       - name: Idea board tests
         run: dotnet test tests/VoiceAssistant.Board.Tests -c Release
+      - name: Idea board page renders (offscreen)
+        run: dotnet test tests/VoiceAssistant.App.Tests -c Release --filter "Category!=Performance"
+        env:
+          IDEA_BOARD_RENDERS: ${{ runner.temp }}/idea-board-renders
+      - name: Upload the page renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: idea-board-renders
+          path: ${{ runner.temp }}/idea-board-renders
+          if-no-files-found: warn
 
       - name: Build app (x64)
         run: dotnet build src/VoiceAssistant.App -c Release -r win-x64

@@ -107,14 +107,14 @@ internal static class DragLab
         return ok;
     }
 
-    /// <summary>Presses on note [from], moves in small steps to the top or bottom quarter of note [to], and releases.</summary>
+    /// <summary>Presses on note [from] (left of its quick actions), moves in small steps to the top or bottom quarter of note [to], and releases.</summary>
     private static async Task<bool> DragAsync(StringBuilder output, Dispatcher ui, Window window, string from, string? to, bool above, BoardList? addBoxOf = null)
     {
         var (start, end, ours) = await ui.InvokeAsync(() =>
         {
             var source = Card(window, from);
             FrameworkElement target = addBoxOf is { } list ? AddBox(window, list) : Card(window, to!);
-            var s = source.PointToScreen(new Point(source.ActualWidth * 0.75, source.ActualHeight / 2));
+            var s = source.PointToScreen(new Point(source.ActualWidth * 0.3, source.ActualHeight / 2));
             var e = target.PointToScreen(new Point(target.ActualWidth * 0.75, target.ActualHeight * (above ? 0.25 : 0.75)));
             var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
             var hit = WindowFromPoint(new POINT { X = (int)s.X, Y = (int)s.Y });

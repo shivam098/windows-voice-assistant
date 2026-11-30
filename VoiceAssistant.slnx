@@ -6,6 +6,7 @@
     <Project Path="src/VoiceAssistant.Speech/VoiceAssistant.Speech.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/VoiceAssistant.App.Tests/VoiceAssistant.App.Tests.csproj" />
     <Project Path="tests/VoiceAssistant.Board.Tests/VoiceAssistant.Board.Tests.csproj" />
     <Project Path="tests/VoiceAssistant.Core.Tests/VoiceAssistant.Core.Tests.csproj" />
   </Folder>

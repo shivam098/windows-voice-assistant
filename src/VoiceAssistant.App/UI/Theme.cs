@@ -17,7 +17,34 @@ internal static class Theme
     public static readonly WpfBrush Muted = Hex("#5F6368");
     public static readonly WpfBrush Accent = Hex("#5B4BDB");
     public static readonly WpfBrush AccentSoft = Hex("#ECEAFD");
+    public static readonly WpfBrush AccentHover = Hex("#4C3DC7");
+    public static readonly WpfBrush AccentPressed = Hex("#3F31B0");
     public static readonly WpfBrush Danger = Hex("#C42B1C");
+    public static readonly WpfBrush DangerSoft = Hex("#FDE7E9");
+    public static readonly WpfBrush Warning = Hex("#8A5A00");
+
+    /// <summary>Text boxes: a light fill, a soft outline and a darker bottom edge (Windows 11).</summary>
+    public static readonly WpfBrush InputFill = Hex("#FBFBFB");
+    public static readonly WpfBrush InputBorder = Hex("#D6D6D6");
+    public static readonly WpfBrush InputBorderHover = Hex("#BDBDBD");
+    public static readonly WpfBrush InputEdge = Hex("#8A8A8A");
+
+    /// <summary>See-through layers for hover and pressed states, so they work on any background (white or a list colour).</summary>
+    public static readonly WpfBrush HoverOverlay = Hex("#0F000000");
+    public static readonly WpfBrush PressedOverlay = Hex("#1C000000");
+
+    /// <summary>Keyboard focus ring (Windows 11 draws it in the text colour, not the accent).</summary>
+    public static readonly WpfBrush FocusRing = Hex("#1B1B1B");
+
+    /// <summary>A ticked-off note: a pale outlined card.</summary>
+    public static readonly WpfBrush DoneCard = Hex("#F9F9F9");
+    public static readonly WpfBrush DoneEdge = Hex("#DADADA");
+
+    /// <summary>Words that match the board search.</summary>
+    public static readonly WpfBrush SearchMatch = Hex("#DCD7FB");
+
+    /// <summary>A see-through white chip on a note (a reminder's time).</summary>
+    public static readonly WpfBrush ChipFill = Hex("#99FFFFFF");
 
     public static readonly IReadOnlyDictionary<VoiceAssistant.Board.BoardList, WpfBrush> ListColours = new Dictionary<VoiceAssistant.Board.BoardList, WpfBrush>
     {
@@ -25,6 +52,26 @@ internal static class Theme
         [VoiceAssistant.Board.BoardList.Brainstorm] = Hex("#D9F2FF"),
         [VoiceAssistant.Board.BoardList.Todo] = Hex("#DDF5E3"),
         [VoiceAssistant.Board.BoardList.Reminders] = Hex("#FFE1E1"),
+    };
+
+    /// <summary>The outline of a note in each list's colour.</summary>
+    public static readonly IReadOnlyDictionary<VoiceAssistant.Board.BoardList, WpfBrush> ListEdges = new Dictionary<VoiceAssistant.Board.BoardList, WpfBrush>
+    {
+        [VoiceAssistant.Board.BoardList.Ideas] = Hex("#E6D282"),
+        [VoiceAssistant.Board.BoardList.Brainstorm] = Hex("#A8D6EE"),
+        [VoiceAssistant.Board.BoardList.Todo] = Hex("#A9DAB6"),
+        [VoiceAssistant.Board.BoardList.Reminders] = Hex("#F0B4B4"),
+    };
+
+    /// <summary>
+    /// Secondary text on each list's colour: a dark shade of that colour rather than grey, at least 4.5:1 against it.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<VoiceAssistant.Board.BoardList, WpfBrush> ListInk = new Dictionary<VoiceAssistant.Board.BoardList, WpfBrush>
+    {
+        [VoiceAssistant.Board.BoardList.Ideas] = Hex("#6E5600"),
+        [VoiceAssistant.Board.BoardList.Brainstorm] = Hex("#2F5F7D"),
+        [VoiceAssistant.Board.BoardList.Todo] = Hex("#2D6741"),
+        [VoiceAssistant.Board.BoardList.Reminders] = Hex("#8C3B3B"),
     };
 
     public static string ListName(VoiceAssistant.Board.BoardList list) => list switch

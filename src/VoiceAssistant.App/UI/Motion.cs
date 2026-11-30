@@ -15,7 +15,10 @@ internal static class Motion
 {
     private static readonly IEasingFunction Ease = Freeze(new CubicEase { EasingMode = EasingMode.EaseOut });
 
-    public static bool Enabled => SystemParameters.ClientAreaAnimation;
+    public static bool Enabled => !Suppressed && SystemParameters.ClientAreaAnimation;
+
+    /// <summary>Turns all motion off (offscreen renders draw the final state).</summary>
+    internal static bool Suppressed { get; set; }
 
     /// <summary>Fades an element in (and, with <paramref name="rise"/>, slides it up a few pixels).</summary>
     public static void FadeIn(UIElement element, int milliseconds = 180, double rise = 0)

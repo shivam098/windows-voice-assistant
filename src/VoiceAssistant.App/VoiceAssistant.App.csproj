@@ -11,7 +11,7 @@
     <AssemblyName>VoiceAssistant</AssemblyName>
     <RootNamespace>VoiceAssistant.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.12.1</Version>
+    <Version>0.13.0</Version>
     <Product>Voice Assistant</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <!-- DPI awareness is declared in app.manifest for the WPF overlay; WinForms is only used for the tray icon. -->
@@ -29,6 +29,11 @@
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\logo-64.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Offscreen page renders and layout checks. -->
+    <InternalsVisibleTo Include="VoiceAssistant.App.Tests" />
   </ItemGroup>
 
   <ItemGroup>

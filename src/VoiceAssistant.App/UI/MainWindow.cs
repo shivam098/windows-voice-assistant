@@ -93,6 +93,15 @@ internal sealed class MainWindow : Window
             }
         };
         Closing += (_, e) => OnClosing(e, balloon);
+        // Ctrl+F searches the board even when focus is still on the sidebar button that opened it.
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.F && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control && ReferenceEquals(_content.Content, _ideas))
+            {
+                _ideas.FocusSearch();
+                e.Handled = true;
+            }
+        };
         ShowPage(AppPage.Home);
     }
 

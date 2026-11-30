@@ -390,4 +390,89 @@ public class BoardTests
         store.Place(done.Id, BoardList.Todo, 0);
         Assert.True(store.Items.Single(i => i.Id == done.Id) is { Done: true, List: BoardList.Todo });
     }
+
+    // ---- undo and due times (the app window) ----
+
+    [Fact]
+    public void Restore_puts_a_deleted_note_back_exactly_where_it_was()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"board-{Guid.NewGuid():N}.json");
+        try
+        {
+            var now = Now;
+            var store = new BoardStore(path, () => now);
+            store.Add(BoardList.Todo, "a");
+            now = Now.AddMinutes(1);
+            var b = store.Add(BoardList.Todo, "b");
+            now = Now.AddMinutes(2);
+            store.Add(BoardList.Todo, "c");
+            store.Place(b.Id, BoardList.Todo, 2);
+            var before = store.Items.Single(i => i.Id == b.Id);
+
+            store.Remove(b.Id);
+            now = Now.AddHours(1);
+            store.Restore(before);
+
+            Assert.Equal(before, store.Items.Single(i => i.Id == b.Id));
+            Assert.Equal(["C", "A", "B"], Shown(store, BoardList.Todo));
+            var reloaded = new BoardStore(path, () => now).Items.Single(i => i.Id == b.Id);
+            Assert.Equal((before.Order, before.Created, before.Created.Offset), (reloaded.Order, reloaded.Created, reloaded.Created.Offset));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Removing_and_restoring_several_notes_is_one_change_each_and_keeps_every_field()
+    {
+        var store = new BoardStore(null, () => Now);
+        var call = store.Add(BoardList.Reminders, "call mom", At(12, 17));
+        store.MarkNotified(call.Id);
+        store.SetDone(call.Id, true);
+        store.SetDone(store.Add(BoardList.Ideas, "voice game").Id, true);
+        store.Add(BoardList.Ideas, "stays");
+        var cleared = store.Items.Where(i => i.Done).ToList();
+        var changes = 0;
+        store.Changed += () => changes++;
+
+        store.Remove(cleared.Select(i => i.Id));
+        Assert.Equal(["Stays"], store.Items.Select(i => i.Text));
+        store.Restore(cleared);
+
+        Assert.Equal(2, changes);
+        Assert.Equal(cleared.OrderBy(i => i.Id), store.Items.Where(i => i.Done).OrderBy(i => i.Id));
+        Assert.True(store.Items.Single(i => i.Id == call.Id) is { Notified: true, Done: true } r && r.Due == At(12, 17));
+    }
+
+    [Fact]
+    public void Restore_replaces_a_note_that_is_still_there()
+    {
+        var store = new BoardStore(null, () => Now);
+        var idea = store.Add(BoardList.Ideas, "voice game");
+        store.Move(idea.Id, BoardList.Brainstorm);
+        store.Restore(idea);
+        Assert.Equal(idea, store.Items.Single());
+    }
+
+    [Fact]
+    public void Changing_a_reminder_time_lets_it_pop_up_again()
+    {
+        var now = Now;
+        var store = new BoardStore(null, () => now);
+        var reminder = store.Add(BoardList.Reminders, "call mom", Now.AddMinutes(5));
+        now = Now.AddMinutes(6);
+        store.MarkNotified(reminder.Id);
+        Assert.Empty(store.DueReminders());
+
+        store.SetDue(reminder.Id, At(12, 17));
+        Assert.True(store.Items.Single() is { Notified: false } r && r.Due == At(12, 17));
+        Assert.Empty(store.DueReminders());
+        now = At(12, 17);
+        Assert.Single(store.DueReminders());
+
+        store.SetDue(reminder.Id, null);
+        Assert.Empty(store.DueReminders());
+    }
 }
