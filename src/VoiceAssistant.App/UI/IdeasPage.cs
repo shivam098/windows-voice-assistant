@@ -25,6 +25,8 @@ internal sealed partial class IdeasPage : UserControl
     private const double EmptyMin = 184, EmptyMax = 264, EmptyWeight = 0.6;
     private const double ColumnInset = 6; // room for a column's outline (highlight, drop target)
     private const double ColumnGap = 4;
+    private const double EdgeFadeWidth = 28; // the soft edge where the board is cut off
+    private const double ScrollBarRoom = 12; // the board's sideways scroll bar, kept clear of the edge fades
     private const int ClampLines = 5;
     private const int DoneClampLines = 2;
 
@@ -49,6 +51,8 @@ internal sealed partial class IdeasPage : UserControl
     private readonly TextBlock _noMatchesTitle = new() { FontSize = Ramp.Subtitle, FontWeight = FontWeights.SemiBold, Foreground = Theme.Text, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, Ramp.S12, 0, Ramp.S4) };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private readonly System.Windows.Shapes.Rectangle _leftFade = EdgeFade(left: true);
+    private readonly System.Windows.Shapes.Rectangle _rightFade = EdgeFade(left: false);
 
     // Where each note was last drawn, so only new or moved notes fade in (null before the first draw).
     private Dictionary<string, (BoardList List, bool Done)>? _drawn;
@@ -143,8 +147,11 @@ internal sealed partial class IdeasPage : UserControl
             Margin = new Thickness(-ColumnInset, -ColumnInset, -ColumnInset, 0),
         };
         _boardScroll.SizeChanged += (_, _) => LayoutColumns();
+        _boardScroll.ScrollChanged += (_, _) => UpdateFades();
         _boardScroll.PreviewMouseWheel += OnBoardWheel;
         _body.Children.Add(_boardScroll);
+        _body.Children.Add(_leftFade);
+        _body.Children.Add(_rightFade);
         _noMatches = BuildNoMatches();
         _body.Children.Add(_noMatches);
         BuildPane();
@@ -206,7 +213,7 @@ internal sealed partial class IdeasPage : UserControl
 
         var column = _columns[list];
         column.Scroll.ScrollToTop();
-        column.Root.BringIntoView();
+        Reveal(column);
         var accent = ((SolidColorBrush)Theme.Accent).Color;
         var glow = Motion.Live(accent);
         column.Root.BorderBrush = glow;
@@ -451,6 +458,42 @@ internal sealed partial class IdeasPage : UserControl
         e.Handled = true;
     }
 
+    /// <summary>A soft edge where the board is cut off, so it's clear it scrolls that way. It never takes a click or a drop.</summary>
+    private static System.Windows.Shapes.Rectangle EdgeFade(bool left)
+    {
+        var colour = ((SolidColorBrush)Theme.Background).Color;
+        var clear = System.Windows.Media.Color.FromArgb(0, colour.R, colour.G, colour.B);
+        var fill = new LinearGradientBrush(left ? colour : clear, left ? clear : colour, 0);
+        fill.Freeze();
+        return new System.Windows.Shapes.Rectangle
+        {
+            Name = left ? "LeftFade" : "RightFade",
+            Width = EdgeFadeWidth,
+            Fill = fill,
+            HorizontalAlignment = left ? System.Windows.HorizontalAlignment.Left : System.Windows.HorizontalAlignment.Right,
+            // Over the board's view (which reaches past this cell by the column inset), clear of its scroll bar.
+            Margin = new Thickness(left ? -ColumnInset : 0, -ColumnInset, left ? 0 : -ColumnInset, ScrollBarRoom),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+    }
+
+    /// <summary>Shows the edge fades on the sides where the board is cut off.</summary>
+    private void UpdateFades()
+    {
+        var board = _boardScroll;
+        var shown = board.Visibility == Visibility.Visible;
+        _leftFade.Visibility = shown && board.HorizontalOffset > 0.5 ? Visibility.Visible : Visibility.Collapsed;
+        _rightFade.Visibility = shown && board.HorizontalOffset + board.ViewportWidth < board.ExtentWidth - 0.5 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Scrolls the board sideways so the whole list shows, clear of the edge fades.</summary>
+    private void Reveal(Column column)
+    {
+        var root = column.Root;
+        root.BringIntoView(new Rect(-EdgeFadeWidth, 0, root.ActualWidth + (2 * EdgeFadeWidth), root.ActualHeight));
+    }
+
     private void Refresh()
     {
         // Mid-drag the dragged card must stay where it is, and a click's card must still be there when the button
@@ -556,6 +599,7 @@ internal sealed partial class IdeasPage : UserControl
         UpdateOverdue(items, now);
         _timeGroups = TimeGroups(items, now);
         LayoutColumns();
+        UpdateFades();
         SyncPane(items);
         RestoreFocus(focused);
     }
@@ -960,10 +1004,11 @@ internal sealed partial class IdeasPage : UserControl
         }
     }
 
-    private static void FocusCard(NoteCard card)
+    private void FocusCard(NoteCard card)
     {
         card.Focus();
         card.BringIntoView();
+        Reveal(_columns[card.Item.List]);
     }
 
     /// <summary>The note that has keyboard focus (and where it was), so a redraw can give focus back.</summary>

@@ -306,10 +306,17 @@ internal sealed partial class IdeasPage
             SyncPane(_board.Items);
             ShowPane(phrases: false);
             SelectOpenNote();
-            if (_cards.TryGetValue(id, out var card))
-            {
-                Dispatcher.BeginInvoke(() => card.BringIntoView(), DispatcherPriority.Loaded);
-            }
+            // Once the board has made room for the panel: the note, and its whole list, in view.
+            Dispatcher.BeginInvoke(
+                () =>
+                {
+                    if (_cards.TryGetValue(id, out var card))
+                    {
+                        card.BringIntoView();
+                        Reveal(_columns[card.Item.List]);
+                    }
+                },
+                DispatcherPriority.Loaded);
         }
 
         if (focusEditor)

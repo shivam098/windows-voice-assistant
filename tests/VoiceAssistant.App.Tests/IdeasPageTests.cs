@@ -175,6 +175,12 @@ public class IdeasPageTests
                 Sta.DoEvents();
                 PageRenderer.Save(host, name);
 
+                // The board makes room for the panel: it's cut off on the right (and fades there), and the note's list
+                // is in full view.
+                Assert.True(Shown(Fade(host, "RightFade")), $"{name}: no fade where the board is cut off");
+                Assert.False(Shown(Fade(host, "LeftFade")));
+                AssertListInView(host, BoardList.Ideas);
+
                 var editor = Named<System.Windows.Controls.TextBox>(host)["Note text"];
                 Assert.True(Shown(editor));
                 Assert.Equal(idea.Text, editor.Text);
@@ -206,6 +212,9 @@ public class IdeasPageTests
             page.OpenNote(bank.Id, focusEditor: false);
             Sta.DoEvents();
             PageRenderer.Save(host, "panel-reminder");
+            AssertListInView(host, BoardList.Reminders);
+            Assert.True(Shown(Fade(host, "LeftFade")));
+            Assert.False(Shown(Fade(host, "RightFade")));
 
             var time = Named<System.Windows.Controls.TextBox>(host)["Change the reminder time"];
             time.Text = "tomorrow 5 pm";
@@ -392,6 +401,33 @@ public class IdeasPageTests
             Press(Named<System.Windows.Controls.TextBox>(host)["Change the reminder time"], Key.Enter);
             Sta.DoEvents();
             Assert.Equal(new DateTimeOffset(2026, 11, 30, 9, 0, 0, BoardScenes.Now.Offset), board.Items.Single(i => i.Id == mom.Id).Due);
+        });
+    }
+
+    [Fact]
+    public void The_board_fades_where_it_is_cut_off()
+    {
+        Sta.Run(() =>
+        {
+            var (_, wide, _) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            Assert.False(Shown(Fade(wide, "LeftFade")));
+            Assert.False(Shown(Fade(wide, "RightFade")));
+
+            var (_, host, _) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Minimum);
+            var board = BoardScroll(host);
+            Assert.False(Shown(Fade(host, "LeftFade")));
+            Assert.True(Shown(Fade(host, "RightFade")));
+            Assert.All(new[] { "LeftFade", "RightFade" }, f => Assert.False(Fade(host, f).IsHitTestVisible));
+
+            board.ScrollToHorizontalOffset(board.ScrollableWidth / 2);
+            PageRenderer.Save(host, "mixed-minimum-scrolled-middle");
+            Assert.True(Shown(Fade(host, "LeftFade")));
+            Assert.True(Shown(Fade(host, "RightFade")));
+
+            board.ScrollToRightEnd();
+            PageRenderer.Layout(host, PageRenderer.Minimum);
+            Assert.True(Shown(Fade(host, "LeftFade")));
+            Assert.False(Shown(Fade(host, "RightFade")));
         });
     }
 
@@ -682,6 +718,22 @@ public class IdeasPageTests
     /// <summary>The message in a floating bar at the bottom of the board (“Note deleted”, “Copied”).</summary>
     private static TextBlock Bar(DependencyObject root, string message) =>
         PageRenderer.Descendants<TextBlock>(root).Single(t => t.Text == message);
+
+    /// <summary>The soft edge drawn where the board is cut off (“LeftFade”, “RightFade”).</summary>
+    private static System.Windows.Shapes.Rectangle Fade(DependencyObject root, string name) =>
+        PageRenderer.Descendants<System.Windows.Shapes.Rectangle>(root).Single(r => r.Name == name);
+
+    /// <summary>A list's whole column is in the board's view, and clear of the fade on a side where the board is cut off.</summary>
+    private static void AssertListInView(DependencyObject root, BoardList list)
+    {
+        var column = Column(root, list);
+        var board = BoardScroll(root);
+        var box = column.TransformToAncestor(board).TransformBounds(new Rect(column.RenderSize));
+        Assert.True(box.Left >= -0.5 && box.Right <= board.ViewportWidth + 0.5, $"{list} is at {box.Left:0}-{box.Right:0} of {board.ViewportWidth:0}");
+        var fade = Fade(root, "LeftFade").Width;
+        Assert.True(!Shown(Fade(root, "LeftFade")) || box.Left >= fade - 0.5, $"{list} starts at {box.Left:0}, under the left fade");
+        Assert.True(!Shown(Fade(root, "RightFade")) || box.Right <= board.ViewportWidth - fade + 0.5, $"{list} ends at {box.Right:0}, under the right fade");
+    }
 
     /// <summary>Clicks one of a note's quick actions (shown on hover).</summary>
     private static void ClickCardAction(Border card, string name)
