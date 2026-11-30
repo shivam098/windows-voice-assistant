@@ -102,6 +102,7 @@ internal sealed partial class IdeasPage : UserControl
         _search.GotKeyboardFocus += (_, _) => UpdateSearchTrailing();
         _search.LostKeyboardFocus += (_, _) => UpdateSearchTrailing();
         _search.KeyDown += OnSearchKey;
+        _search.PreviewKeyDown += OnSearchPreviewKey;
         _showDone = new System.Windows.Controls.CheckBox { Style = Look("Board.Check"), Content = "Show done", IsChecked = true, Margin = new Thickness(Ramp.S16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         _showDone.Click += (_, _) => Refresh();
         _phrasesLabel = new TextBlock { Text = "Voice phrases", Margin = new Thickness(Ramp.S8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -621,21 +622,37 @@ internal sealed partial class IdeasPage : UserControl
             ClearSearch(focusSearch: true);
             e.Handled = true;
         }
-        else if (e.Key is Key.Enter or Key.Down && _cards.Count > 0)
+        else if (e.Key == Key.Enter)
         {
-            // Into the results.
-            var first = _columns.Values.SelectMany(c => c.Cards).FirstOrDefault();
-            first?.Focus();
-            first?.BringIntoView();
-            e.Handled = first is not null;
+            e.Handled = FocusFirstResult();
         }
+    }
+
+    /// <summary>Down from the search box goes into the results (the text box would take the key itself).</summary>
+    private void OnSearchPreviewKey(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Down)
+        {
+            e.Handled = FocusFirstResult();
+        }
+    }
+
+    private bool FocusFirstResult()
+    {
+        if (_columns.Values.SelectMany(c => c.Cards).FirstOrDefault() is not { } first)
+        {
+            return false;
+        }
+
+        FocusCard(first);
+        return true;
     }
 
     internal static string[] Words(string query) => query.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>Every word of the search appears in the note (any order, any case).</summary>
     internal static bool Matches(BoardItem item, string[] words) =>
-        words.All(w => item.Text.Contains(w, StringComparison.CurrentCultureIgnoreCase));
+        words.All(w => item.Text.Contains(w, StringComparison.OrdinalIgnoreCase));
 
     // ---- keyboard ----
 
@@ -780,12 +797,31 @@ internal sealed partial class IdeasPage : UserControl
         UIElement target = _cards.TryGetValue(f.Id, out var same) && same.Item.Done == f.Done ? same
             : cards.Count > 0 ? cards[Math.Clamp(f.Index, 0, cards.Count - 1)]
             : _columns[f.List].Add;
+
+        // A redraw of a note that didn't move (a time ticking over, a change elsewhere) mustn't scroll the list or the
+        // board back to it: focusing brings it into view, so the scroll positions are put back afterwards.
+        var stayed = target == same && same.Item.List == f.List && cards.IndexOf(same) == f.Index;
+        var scroll = _columns[f.List].Scroll;
+        var (down, across) = (scroll.VerticalOffset, _boardScroll.HorizontalOffset);
         if (!target.Focus())
         {
             Dispatcher.BeginInvoke(() => target.Focus(), DispatcherPriority.Input);
         }
 
-        (target as FrameworkElement)?.BringIntoView();
+        if (stayed)
+        {
+            Dispatcher.BeginInvoke(
+                () =>
+                {
+                    scroll.ScrollToVerticalOffset(down);
+                    _boardScroll.ScrollToHorizontalOffset(across);
+                },
+                DispatcherPriority.Loaded);
+        }
+        else
+        {
+            (target as FrameworkElement)?.BringIntoView();
+        }
     }
 
     // ---- time ----

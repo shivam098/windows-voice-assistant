@@ -25,6 +25,8 @@ internal sealed partial class IdeasPage
     private System.Windows.Controls.Button _undoButton = null!;
     private readonly DispatcherTimer _undoTimer = new();
     private Action? _undoAction;
+    private string? _undoNote; // the note an undo brings back, to give it focus
+    private bool _hidingBar;
 
     private NoteCard Card(BoardItem item, DateTimeOffset now)
     {
@@ -253,7 +255,9 @@ internal sealed partial class IdeasPage
 
     private static IEnumerable<(int Start, int Length)> Hits(string text, string word)
     {
-        for (var at = text.IndexOf(word, StringComparison.CurrentCultureIgnoreCase); at >= 0; at = text.IndexOf(word, at + word.Length, StringComparison.CurrentCultureIgnoreCase))
+        // Ordinal, like the filter: a match is exactly as long as the word (culture rules can match a shorter
+        // ligature or emoji sequence, which would throw here).
+        for (var at = text.IndexOf(word, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(word, at + word.Length, StringComparison.OrdinalIgnoreCase))
         {
             yield return (at, word.Length);
         }
@@ -271,7 +275,7 @@ internal sealed partial class IdeasPage
             return text;
         }
 
-        var first = words.Select(w => text.IndexOf(w, StringComparison.CurrentCultureIgnoreCase)).Where(i => i >= 0).DefaultIfEmpty(0).Min();
+        var first = words.Select(w => text.IndexOf(w, StringComparison.OrdinalIgnoreCase)).Where(i => i >= 0).DefaultIfEmpty(0).Min();
         if (first < 120)
         {
             return text;
@@ -325,7 +329,10 @@ internal sealed partial class IdeasPage
         try
         {
             System.Windows.Clipboard.SetText(text);
-            ShowNotice("Copied");
+            if (_undoAction is null)
+            {
+                ShowNotice("Copied"); // a pending undo keeps its bar
+            }
         }
         catch (System.Runtime.InteropServices.ExternalException)
         {
@@ -350,7 +357,7 @@ internal sealed partial class IdeasPage
         }
 
         _board.Remove(copy.Id);
-        ShowUndo("Note deleted", () => _board.Restore(copy));
+        ShowUndo("Note deleted", () => _board.Restore(copy), copy.Id);
         if (fromPane)
         {
             Dispatcher.BeginInvoke(() => FocusListAt(copy.List, index), DispatcherPriority.Input);
@@ -540,9 +547,10 @@ internal sealed partial class IdeasPage
         return new Border { Child = layers };
     }
 
-    private void ShowUndo(string message, Action undo)
+    private void ShowUndo(string message, Action undo, string? note = null)
     {
         _undoAction = undo;
+        _undoNote = note;
         _undoButton.Visibility = Visibility.Visible;
         ShowBar(message, TimeSpan.FromSeconds(6));
     }
@@ -557,10 +565,17 @@ internal sealed partial class IdeasPage
     private void ShowBar(string message, TimeSpan time)
     {
         _undoText.Text = message;
-        var wasShown = _undoBar.Visibility == Visibility.Visible;
-        _undoBar.Visibility = Visibility.Visible;
-        if (!wasShown)
+        // Shown, or fading out (a new message cancels the fade so the bar doesn't vanish under it).
+        var fading = _undoBar.Visibility == Visibility.Visible && _hidingBar;
+        if (fading)
         {
+            _undoBar.BeginAnimation(OpacityProperty, null);
+            _undoBar.Opacity = 1;
+            _hidingBar = false;
+        }
+        else if (_undoBar.Visibility != Visibility.Visible)
+        {
+            _undoBar.Visibility = Visibility.Visible;
             Motion.FadeIn(_undoBar, 180, rise: 8);
         }
 
@@ -583,19 +598,55 @@ internal sealed partial class IdeasPage
     {
         _undoTimer.Stop();
         _undoAction = null;
+        _undoNote = null;
         if (_undoBar.IsKeyboardFocusWithin)
         {
-            MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous));
+            // Focus goes back to the board, not to the window around the page.
+            FocusBoard();
         }
 
-        Motion.FadeOut(_undoBar, () => _undoBar.Visibility = Visibility.Collapsed, 120);
+        _hidingBar = true;
+        Motion.FadeOut(_undoBar, () =>
+        {
+            if (_hidingBar)
+            {
+                _hidingBar = false;
+                _undoBar.Visibility = Visibility.Collapsed;
+            }
+        }, 120);
     }
 
     private void Undo()
     {
         var undo = _undoAction;
+        var note = _undoNote;
+        var keyboard = _undoBar.IsKeyboardFocusWithin;
         HideUndo();
         undo?.Invoke();
+        if (keyboard && note is not null)
+        {
+            // After the redraw, on the note that came back.
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_cards.TryGetValue(note, out var card))
+                {
+                    FocusCard(card);
+                }
+            }, DispatcherPriority.Input);
+        }
+    }
+
+    /// <summary>Keyboard focus to the first note on the board, or the first list's add box.</summary>
+    private void FocusBoard()
+    {
+        if (_columns.Values.SelectMany(c => c.Cards).FirstOrDefault() is { } card)
+        {
+            FocusCard(card);
+        }
+        else
+        {
+            _columns[BoardList.Ideas].Add.Focus();
+        }
     }
 
     private static T Frozen<T>(T freezable)

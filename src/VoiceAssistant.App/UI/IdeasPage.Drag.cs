@@ -199,6 +199,13 @@ internal sealed partial class IdeasPage
     /// </summary>
     private (BoardList List, int Index, int Child)? DropTarget(System.Windows.DragEventArgs e)
     {
+        // Only where the board shows: columns scrolled out of its view (under the note panel) can't take a drop.
+        var inBoard = e.GetPosition(_boardScroll);
+        if (!_boardScroll.IsVisible || inBoard.X < 0 || inBoard.Y < 0 || inBoard.X > _boardScroll.ViewportWidth || inBoard.Y > _boardScroll.ViewportHeight)
+        {
+            return null;
+        }
+
         var dragged = e.Data.GetData(DragFormat) as string;
         foreach (var (list, column) in _columns)
         {

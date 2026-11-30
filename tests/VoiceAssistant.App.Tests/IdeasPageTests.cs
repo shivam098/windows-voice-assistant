@@ -124,6 +124,17 @@ public class IdeasPageTests
             PageRenderer.Save(host, "search-none");
             Assert.Contains(PageRenderer.Descendants<TextBlock>(host), t => t.Text == "No notes match “zebra crossing”." && Shown(t));
 
+            // Unusual text never breaks the search (culture-aware matching could match a ligature or an emoji
+            // sequence shorter than the word typed).
+            board.Add(BoardList.Ideas, "Improve the review work\uFB02ow");
+            board.Add(BoardList.Ideas, "Happy birthday \u2764");
+            Sta.DoEvents();
+            foreach (var query in new[] { "workflow", "\u2764\uFE0F", "ow" })
+            {
+                search.Text = query;
+                Sta.DoEvents();
+            }
+
             Press(search, Key.Escape);
             Sta.DoEvents();
             Assert.Equal(string.Empty, search.Text);
