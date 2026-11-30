@@ -157,6 +157,40 @@ public sealed class BoardStore : IBoard
 
     public void Remove(string id) => Mutate(items => items.RemoveAll(i => i.Id == id));
 
+    /// <summary>Removes several notes in one change (one save, one <see cref="Changed"/>), as clearing done notes does.</summary>
+    public void Remove(IEnumerable<string> ids)
+    {
+        var gone = ids.ToHashSet();
+        Mutate(items => items.RemoveAll(i => gone.Contains(i.Id)));
+    }
+
+    /// <summary>
+    /// Puts a note back exactly as it was (same id, list, text, position, created and due time, done and notified), as
+    /// undo does after a delete. A note that is still on the board is replaced by the given copy.
+    /// </summary>
+    public void Restore(BoardItem item) => Restore([item]);
+
+    /// <summary>Puts several notes back exactly as they were, in one change (see <see cref="Restore(BoardItem)"/>).</summary>
+    public void Restore(IEnumerable<BoardItem> items)
+    {
+        var copies = items.ToList();
+        Mutate(list =>
+        {
+            foreach (var item in copies)
+            {
+                var index = list.FindIndex(i => i.Id == item.Id);
+                if (index >= 0)
+                {
+                    list[index] = item;
+                }
+                else
+                {
+                    list.Add(item);
+                }
+            }
+        });
+    }
+
     public void SetDone(string id, bool done) => Change(id, i => i with { Done = done });
 
     /// <summary>Changes only the text, so an edit can't undo a tick, move or snooze made while it was open.</summary>
@@ -169,6 +203,9 @@ public sealed class BoardStore : IBoard
 
     /// <summary>Moves a reminder's due time (snooze) and lets it notify again.</summary>
     public void Snooze(string id, TimeSpan by) => Change(id, i => i with { Due = _clock() + by, Notified = false });
+
+    /// <summary>Sets a reminder's due time (null: no time, so it never pops up) and lets it notify again.</summary>
+    public void SetDue(string id, DateTimeOffset? due) => Change(id, i => i with { Due = due, Notified = false });
 
     /// <summary>Reminders whose time has come and that haven't been shown.</summary>
     public IReadOnlyList<BoardItem> DueReminders() =>
