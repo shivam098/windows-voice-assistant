@@ -325,10 +325,17 @@ internal sealed partial class IdeasPage : UserControl
 
         var now = _now();
         var (_, due) = ReminderTime.Parse(text, now);
-        preview.Text = due is { } d ? "Pops up " + LowerFirst(DueLabel(d, now)) + "." : "No time yet, so it won't pop up.";
-        preview.Foreground = due is null ? Theme.Warning : Theme.Muted;
+        (preview.Text, preview.Foreground) = due switch
+        {
+            null => ("No time yet, so it won't pop up.", Theme.Warning),
+            { } passed when passed <= now => (PassedHint, Theme.Danger),
+            { } d => ("Pops up " + LowerFirst(DueLabel(d, now)) + ".", Theme.Muted),
+        };
         preview.Visibility = Visibility.Visible;
     }
+
+    /// <summary>A time typed for a reminder that has already gone (“today 9 am” in the afternoon).</summary>
+    private const string PassedHint = "That time has passed, so it would pop up right away.";
 
     /// <summary>Lays the columns out: lists with notes share the width, empty ones are narrower; too narrow scrolls.</summary>
     private void LayoutColumns()

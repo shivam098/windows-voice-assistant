@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -206,7 +207,7 @@ public class IdeasPageTests
     {
         Sta.Run(() =>
         {
-            var (_, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
             Border Card(string text) => AllNotes(host).Single(n => n.Item.Text == text).Card;
 
             Press(Card("Renew passport"), Key.Space);
@@ -229,6 +230,15 @@ public class IdeasPageTests
             undo.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Sta.DoEvents();
             Assert.Equal(before, board.Items.Single(i => i.Id == before.Id));
+
+            // The panel's Delete: the note goes, and the panel with it.
+            page.OpenNote(before.Id, focusEditor: false);
+            Sta.DoEvents();
+            Named<System.Windows.Controls.Button>(host)["Delete note"].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Sta.DoEvents();
+            Assert.DoesNotContain(board.Items, i => i.Id == before.Id);
+            Assert.False(Shown(Named<System.Windows.Controls.TextBox>(host)["Note text"]));
+            Assert.True(Shown(Bar(host, "Note deleted")));
         });
     }
 
@@ -283,6 +293,95 @@ public class IdeasPageTests
             Named<System.Windows.Controls.Button>(host)["Undo"].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Sta.DoEvents();
             Assert.Equal(expected, board.Items.OrderBy(i => i.Id).ToList());
+        });
+    }
+
+    [Fact]
+    public void The_panel_editor_keeps_its_cursor_when_the_note_is_saved()
+    {
+        Sta.Run(() =>
+        {
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            var mom = board.Items.Single(i => i.Text == "Call mom");
+            page.OpenNote(mom.Id, focusEditor: false);
+            Sta.DoEvents();
+            var editor = Named<System.Windows.Controls.TextBox>(host)["Note text"];
+
+            // Typed with a space at the end, then away (Alt+Tab): saved tidied, the editor left as it was.
+            editor.Text = "Call mom and dad ";
+            editor.CaretIndex = editor.Text.Length;
+            editor.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, editor, null) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            Sta.DoEvents();
+            Assert.Equal("Call mom and dad", board.Items.Single(i => i.Id == mom.Id).Text);
+            Assert.Equal("Call mom and dad ", editor.Text);
+            Assert.Equal(editor.Text.Length, editor.CaretIndex);
+
+            // Changed elsewhere (by voice) meanwhile: the new text, with the cursor and selection where they were.
+            editor.Select(5, 3);
+            board.SetText(mom.Id, "Call mom and dad tonight");
+            Sta.DoEvents();
+            Assert.Equal("Call mom and dad tonight", editor.Text);
+            Assert.Equal((5, 3), (editor.SelectionStart, editor.SelectionLength));
+        });
+    }
+
+    [Fact]
+    public void A_reminder_time_that_has_passed_is_called_out()
+    {
+        Sta.Run(() =>
+        {
+            const string passed = "That time has passed, so it would pop up right away.";
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+
+            // 14:30: “today 9 am” has gone.
+            Named<System.Windows.Controls.TextBox>(host)["Add to Reminders"].Text = "Water the lawn today 9 am";
+            var mom = board.Items.Single(i => i.Text == "Call mom");
+            page.OpenNote(mom.Id, focusEditor: false);
+            Sta.DoEvents();
+            Named<System.Windows.Controls.TextBox>(host)["Change the reminder time"].Text = "today 9 am";
+            PageRenderer.Save(host, "reminder-time-passed");
+            var hints = PageRenderer.Descendants<TextBlock>(host).Where(t => t.Text == passed && Shown(t)).ToList();
+            Assert.Equal(2, hints.Count);
+            Assert.All(hints, h => Assert.Same(Theme.Danger, h.Foreground));
+
+            // Still yours to set.
+            Press(Named<System.Windows.Controls.TextBox>(host)["Change the reminder time"], Key.Enter);
+            Sta.DoEvents();
+            Assert.Equal(new DateTimeOffset(2026, 11, 30, 9, 0, 0, BoardScenes.Now.Offset), board.Items.Single(i => i.Id == mom.Id).Due);
+        });
+    }
+
+    [Fact]
+    public void Every_button_has_a_name_a_screen_reader_can_say()
+    {
+        Sta.Run(() =>
+        {
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            void Check(string state)
+            {
+                PageRenderer.Layout(host, PageRenderer.Default);
+                var buttons = PageRenderer.Descendants<ButtonBase>(host).Where(b => !IsUnder<System.Windows.Controls.Primitives.ScrollBar>(b)).ToList();
+                Assert.NotEmpty(buttons);
+                foreach (var button in buttons)
+                {
+                    var name = UIElementAutomationPeer.CreatePeerForElement(button).GetName();
+                    Assert.False(string.IsNullOrWhiteSpace(name), $"{state}: a {button.GetType().Name} ({button.Content}) has no name");
+                    Assert.False(name.Any(c => c is >= '\uE000' and <= '\uF8FF'), $"{state}: “{name}” is an icon glyph");
+                }
+            }
+
+            Check("the board");
+
+            // The panel on an overdue reminder (its snooze shows), the undo bar and a notice.
+            page.OpenNote(board.Items.Single(i => i.Text == "Water the plants").Id, focusEditor: false);
+            Press(AllNotes(host).Single(n => n.Item.Text == "Renew passport").Card, Key.Delete);
+            Sta.DoEvents();
+            ClickCardAction(AllNotes(host).Single(n => n.Item.Text == "Pay rent").Card, "Copy text (Ctrl+C)");
+            Check("the panel");
+
+            Named<System.Windows.Controls.Button>(host)["Voice phrases"].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Sta.DoEvents();
+            Check("the voice phrases");
         });
     }
 
@@ -344,6 +443,8 @@ public class IdeasPageTests
             ("danger on reminders", Theme.Danger, Theme.ListColours[BoardList.Reminders]),
             ("overdue jump", Theme.Danger, Theme.DangerSoft),
             ("warning", Theme.Warning, Theme.Background),
+            ("passed time on the page", Theme.Danger, Theme.Background),
+            ("passed time in the panel", Theme.Danger, Theme.Card),
             ("done note", Theme.Muted, Theme.DoneCard),
             ("muted on the page", Theme.Muted, Theme.Background),
             ("search match", Theme.Text, Theme.SearchMatch),
@@ -415,6 +516,20 @@ public class IdeasPageTests
         }
 
         return true;
+    }
+
+    private static bool IsUnder<T>(DependencyObject node)
+        where T : DependencyObject
+    {
+        for (var parent = VisualTreeHelper.GetParent(node); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (parent is T)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The message in a floating bar at the bottom of the board (“Note deleted”, “Copied”).</summary>

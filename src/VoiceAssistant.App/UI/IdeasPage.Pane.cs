@@ -213,6 +213,7 @@ internal sealed partial class IdeasPage
         view.Children.Add(scroll);
 
         var copy = new System.Windows.Controls.Button { Style = Look("Board.Outline"), Content = Labelled(Glyphs.Copy, "Copy text") };
+        AutomationProperties.SetName(copy, "Copy text");
         copy.Click += (_, _) =>
         {
             if (OpenItem() is { } item)
@@ -226,7 +227,7 @@ internal sealed partial class IdeasPage
         {
             if (OpenItem() is { } item)
             {
-                Delete(item);
+                Delete(item, fromPane: true);
             }
         };
         var actions = new DockPanel { Margin = new Thickness(0, Ramp.S16, 0, 0), LastChildFill = false };
@@ -428,9 +429,15 @@ internal sealed partial class IdeasPage
         PaintPaper(item);
         _paneDone.IsChecked = item.Done;
         _paneLists[item.List].IsChecked = true;
-        if (!_editor.IsKeyboardFocusWithin && _editor.Text != item.Text)
+
+        // Only when the note was changed elsewhere (by voice, say). The editor's own text, once saved, reads the same
+        // tidied; putting the stored text back would move the cursor to the start under your typing.
+        if (!_editor.IsKeyboardFocusWithin && BoardStore.Tidy(_editor.Text.Trim()) != item.Text)
         {
+            var (start, length) = (_editor.SelectionStart, _editor.SelectionLength);
             _editor.Text = item.Text;
+            start = Math.Min(start, _editor.Text.Length);
+            _editor.Select(start, Math.Min(length, _editor.Text.Length - start));
         }
 
         _openText = item.Text;
@@ -466,8 +473,12 @@ internal sealed partial class IdeasPage
 
         var now = _now();
         var (_, due) = ReminderTime.Parse(text, now);
-        _timeHint.Text = due is { } d ? "Press Enter to set it for " + LowerFirst(DueLabel(d, now)) + "." : string.Empty;
-        _timeHint.Foreground = Theme.Muted;
+        (_timeHint.Text, _timeHint.Foreground) = due switch
+        {
+            null => (string.Empty, Theme.Muted),
+            { } passed when passed <= now => (PassedHint, Theme.Danger),
+            { } d => ("Press Enter to set it for " + LowerFirst(DueLabel(d, now)) + ".", Theme.Muted),
+        };
     }
 
     private void ApplyTime()

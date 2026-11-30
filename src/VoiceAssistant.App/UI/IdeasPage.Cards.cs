@@ -339,14 +339,18 @@ internal sealed partial class IdeasPage
         }
     }
 
-    /// <summary>Deletes a note; “Undo” puts it back exactly where it was.</summary>
-    private void Delete(BoardItem item)
+    /// <summary>
+    /// Deletes a note; “Undo” puts it back exactly where it was. <paramref name="fromPane"/>: the panel's Delete
+    /// button, whose focus goes to the next note in the list (the panel closes).
+    /// </summary>
+    private void Delete(BoardItem item, bool fromPane = false)
     {
-        // Deleting from the panel takes the keyboard focus with it: give it to the next note in the list.
-        var fromPane = _pane.IsKeyboardFocusWithin;
         var index = _columns[item.List].Cards.ToList().FindIndex(c => c.Item.Id == item.Id);
+        var paneHadFocus = false;
         if (_openId == item.Id)
         {
+            // The panel closes with its note. If you were typing in it, the focus goes to the list, not nowhere.
+            paneHadFocus = _pane.IsKeyboardFocusWithin;
             ClosePane(focusCard: false);
         }
 
@@ -357,7 +361,7 @@ internal sealed partial class IdeasPage
 
         _board.Remove(copy.Id);
         OfferUndo([copy], cleared: false);
-        if (fromPane)
+        if (fromPane || paneHadFocus)
         {
             Dispatcher.BeginInvoke(() => FocusListAt(copy.List, index), DispatcherPriority.Input);
         }
