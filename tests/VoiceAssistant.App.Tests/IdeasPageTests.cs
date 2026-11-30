@@ -48,6 +48,7 @@ public class IdeasPageTests
             // Only Ideas has notes (like a board that's just getting started).
             var (_, host, _) = Show(IdeasOnly(), PageRenderer.Default);
             PageRenderer.Save(host, "ideas-only-default");
+            PageRenderer.Save(Show(IdeasOnly(), PageRenderer.Minimum).Host, "ideas-only-minimum");
             var widths = Enum.GetValues<BoardList>().Select(l => Column(host, l).ActualWidth).ToArray();
             Assert.All(widths[1..], w => Assert.True(widths[0] > w * 1.4, $"Ideas is {widths[0]:0} px, an empty list {w:0} px"));
             Assert.All(widths, w => Assert.True(w >= 184));
