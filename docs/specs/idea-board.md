@@ -130,17 +130,57 @@ The Windows app has a window (Home, Idea board, Settings, What you can say). Clo
 the tray; Exit is in the tray menu. Signing in starts it in the tray (`--background`); starting it again (Start menu)
 opens the running copy's window.
 
-The **Idea board** page shows one column per list:
+The **Idea board** page shows the four lists side by side, each in its own colour (a dot by the list's name; the notes
+are cards in that colour). The header has the title, a red “2 overdue” when reminders are overdue (it scrolls to
+Reminders and outlines it), **Search notes**, **Show done** and **Voice phrases**.
 
-- An “Add a note…” box on each column (Enter adds; the Reminders box understands the same times as voice).
-- Each note: a done checkbox, its text, its due time (red when overdue). Double-click to edit; right-click to edit,
-  move to another list, move up / down, snooze (reminders) or delete.
+- **Space follows the notes.** Lists with notes share the width; an empty list gets a narrower column that says what
+  to say to fill it (“Tap Ctrl+Win, say “Add to my ideas, a voice game for kids” and tap Ctrl+Win again.”). A list with
+  notes is never narrower than 216 px or wider than 432 px (a readable line), an empty one never narrower than 184 px.
+  When the window is too narrow for all four (its minimum size, or with the note panel open), the board scrolls
+  sideways: its scroll bar, Shift + mouse wheel, or dragging a note near its side.
+- **Add box** at the top of each list: a + icon and a placeholder (“Add an idea”); screen readers hear “Add to Ideas”,
+  “Add to Brainstorm”, “Add to To-do” and “Add to Reminders”. Enter adds, Esc clears. The Reminders box understands the
+  same times as voice and says what will happen as you type (“Pops up tomorrow 5:00 PM.” or “No time yet, so it won't
+  pop up.”).
+- **Notes** show a done check box and their text, cut to five lines (two for done notes) with **Read more** when there
+  is more, so a long note never hides the rest of its list. A reminder's time is a chip: red with a warning icon when
+  overdue, in the accent colour later today, quiet after that. Overdue reminders also show **Snooze 10 min**.
+  Reminders are grouped **Overdue**, **Today**, **Later** and **No time**.
+- **Quick actions** on a note when you point at it or it has keyboard focus: Copy text, Delete and More (its menu). The
+  menu (also on right-click and Shift+F10): Open, Copy text, Mark done / not done, Move to, Move up / down, Snooze 10
+  minutes (reminders) and Delete.
+- **The note panel.** Click a note (without dragging it), double-click it or press Enter to open it beside the board;
+  the board stays usable (the panel takes room from it rather than covering it). The panel has the whole text in an
+  editor on the note's colour, Done, its list (click another one to move it), when it was added and, for reminders,
+  the time: type a new one the way you'd say it (“tomorrow 5 pm”, “in 2 hours”) and press Enter (it can pop up
+  again), or Snooze when it's overdue. Copy text and Delete are at the bottom. Edits are saved when you leave the text,
+  switch notes, close the panel (Esc or its close button) or leave the page; Enter saves and goes back to the note.
+- **Undo.** Deleting a note (its button, the menu or the Delete key) shows “Note deleted · Undo” at the bottom for six
+  seconds (it stays while you point at it; Ctrl+Z works too); Undo puts the note back exactly as it was. Each list's
+  **Done** heading has **Clear**, which deletes its done notes, also with Undo.
+- **Search** (Ctrl+F, from anywhere in the window) shows only the notes with all the words typed, in every list and
+  done notes too, with the words highlighted; a long note shows the part that matches. Lists without matches say “No
+  matches”; when nothing matches, the board says so and offers Clear search. Esc clears it.
+- **Voice phrases** opens the panel with what to say to fill the board (the Idea board lines of What you can say).
+- **Keys:** Tab goes through the header, then each list's add box and its notes (one stop per list). In a list the
+  arrow keys move between notes (Left and Right to the next list), Home and End to the ends; Enter opens a note, Space
+  ticks it off, Delete deletes it, Ctrl+C copies it, Ctrl+Up and Ctrl+Down move it in its list. Esc closes the panel
+  or clears the search.
 - **Drag a note** to reorder it, or onto another column to move it there (a line shows where it will land; dropping on
-  a column's title or add box puts it at the top). The column scrolls when you drag near its edge. New notes go on
-  top. Reminders always stay in time order, so dragging onto Reminders only changes the list. The order is saved
-  (`Order` on each note; older files without it keep newest first).
-- “Show done” (on by default) also lists ticked-off notes, below the open ones; turn it off to hide them.
-- “Show my reminders” (and the other lists) opens the window and briefly outlines that column.
+  a column's title or add box puts it at the top). The column scrolls when you drag near its top or bottom, the board
+  when you drag near its sides. New notes go on top. Reminders always stay in time order, so dragging onto Reminders
+  only changes the list. The order is saved (`Order` on each note; older files without it keep newest first).
+- “Show done” (on by default) also lists ticked-off notes under a **Done** heading, below the open ones, newest first;
+  turn it off to hide them.
+- “Show my reminders” (and the other lists) opens the window, scrolls to that list and briefly outlines it.
+- Times keep up by themselves: a reminder moves to Overdue when its time comes.
+- Motion: new and moved notes fade in, the panel slides in and the undo bar rises; none of it when Windows' animation
+  effects are off.
+
+`tests/VoiceAssistant.App.Tests` lays the page out offscreen at the window's default and minimum sizes with made-up
+boards, checks the layout (a long note is cut short and the next one stays in view; the add boxes keep their names)
+and saves a PNG of each state.
 
 ## Reminder pop-ups
 
@@ -155,4 +195,6 @@ The **Idea board** page shows one column per list:
 
 The `Board` project (model, store, grammar, times) is platform-neutral .NET and is ported with its tests. Each platform
 supplies the window, the pop-up (a notification on macOS, Android and iOS) and the voice hook. See
-[platform-porting.md](platform-porting.md).
+[platform-porting.md](platform-porting.md). The window's undo and note panel use three store methods every port needs:
+`Restore` (put notes back exactly as they were, in one change), `Remove(ids)` (several notes in one change) and
+`SetDue` (set or clear a reminder's time and let it pop up again).

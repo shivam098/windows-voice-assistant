@@ -1,22 +1,388 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using VoiceAssistant.App.UI;
+using VoiceAssistant.Board;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 
 namespace VoiceAssistant.App.Tests;
 
-public class BeforeRenders
+/// <summary>
+/// The idea board page, laid out offscreen at the window's default and minimum sizes with synthetic boards. Each test
+/// saves PNGs of what it checks (renders/ in the test output, and the IDEA_BOARD_RENDERS folder when set).
+/// </summary>
+public class IdeasPageTests
 {
+    static IdeasPageTests() => Motion.Suppressed = true;
+
     [Fact]
-    public void Current_page()
+    public void A_long_note_is_cut_short_and_the_rest_of_its_list_stays_in_view()
     {
         Sta.Run(() =>
         {
-            var now = DateTimeOffset.Now;
-            PageRenderer.Save(PageRenderer.Host(new IdeasPage(BoardScenes.Mixed(now)), PageRenderer.Default), "mixed-default");
-            PageRenderer.Save(PageRenderer.Host(new IdeasPage(BoardScenes.Mixed(now)), PageRenderer.Minimum), "mixed-minimum");
-            PageRenderer.Save(PageRenderer.Host(new IdeasPage(BoardScenes.Empty(now)), PageRenderer.Default), "empty-default");
-            PageRenderer.Save(PageRenderer.Host(new IdeasPage(BoardScenes.Empty(now)), PageRenderer.Minimum), "empty-minimum");
-            PageRenderer.Save(PageRenderer.Host(new IdeasPage(BoardScenes.Many(now)), PageRenderer.Default), "many-default");
+            foreach (var (size, name) in new[] { (PageRenderer.Default, "mixed-default"), (PageRenderer.Minimum, "mixed-minimum") })
+            {
+                var (_, host, _) = Show(BoardScenes.Mixed(BoardScenes.Now), size);
+                PageRenderer.Save(host, name);
+
+                var ideas = Notes(host, BoardList.Ideas).Where(n => !n.Item.Done).ToList();
+                Assert.StartsWith("A voice-first recipe helper", ideas[0].Item.Text);
+                Assert.InRange(ideas[0].Card.ActualHeight, 1, 170);
+                var second = ideas[1].Card;
+                var scroll = Ancestor<ScrollViewer>(second);
+                var box = second.TransformToAncestor(scroll).TransformBounds(new Rect(second.RenderSize));
+                Assert.True(box.Top >= 0 && box.Bottom <= scroll.ViewportHeight + 0.5, $"{name}: the second idea is at {box.Top:0}-{box.Bottom:0}, outside the list's {scroll.ViewportHeight:0} px view");
+            }
         });
+    }
+
+    [Fact]
+    public void Lists_with_notes_get_the_room_and_a_full_board_fits_the_default_window()
+    {
+        Sta.Run(() =>
+        {
+            // Only Ideas has notes (like a board that's just getting started).
+            var (_, host, _) = Show(IdeasOnly(), PageRenderer.Default);
+            PageRenderer.Save(host, "ideas-only-default");
+            var widths = Enum.GetValues<BoardList>().Select(l => Column(host, l).ActualWidth).ToArray();
+            Assert.All(widths[1..], w => Assert.True(widths[0] > w * 1.4, $"Ideas is {widths[0]:0} px, an empty list {w:0} px"));
+            Assert.All(widths, w => Assert.True(w >= 184));
+
+            var (_, full, _) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            Assert.Equal(0, BoardScroll(full).ScrollableWidth);
+            Assert.All(Enum.GetValues<BoardList>(), l => Assert.True(Column(full, l).ActualWidth >= 216));
+
+            // At the minimum size the board scrolls sideways rather than squeeze the lists.
+            var (_, small, _) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Minimum);
+            Assert.True(BoardScroll(small).ScrollableWidth > 0);
+            Assert.All(Enum.GetValues<BoardList>(), l => Assert.True(Column(small, l).ActualWidth >= 216));
+            BoardScroll(small).ScrollToRightEnd();
+            PageRenderer.Save(small, "mixed-minimum-scrolled-right");
+        });
+
+        // One list with notes, three empty: the full list gets the most room; on a wide window every column stops at
+        // its widest (a readable measure) and the rest stays free; too narrow, every column keeps its minimum.
+        (double, double, double)[] oneFull = [(216, 432, 1), (184, 264, 0.6), (184, 264, 0.6), (184, 264, 0.6)];
+        var widths = IdeasPage.ColumnWidths(1000, oneFull);
+        Assert.Equal(1000, widths.Sum(), 3);
+        Assert.All(widths[1..], w => Assert.InRange(w, 184, widths[0] - 1));
+        Assert.Equal([432, 264, 264, 264], IdeasPage.ColumnWidths(2000, oneFull));
+        Assert.Equal([216, 216, 216], IdeasPage.ColumnWidths(500, [(216, 432, 1), (216, 432, 1), (216, 432, 1)]));
+    }
+
+    [Fact]
+    public void Add_boxes_keep_their_names_and_Enter_adds_a_note()
+    {
+        Sta.Run(() =>
+        {
+            var (_, host, board) = Show(BoardScenes.Empty(BoardScenes.Now), PageRenderer.Default);
+            PageRenderer.Save(host, "empty-default");
+            var boxes = Named<System.Windows.Controls.TextBox>(host);
+            foreach (var list in new[] { "Ideas", "Brainstorm", "To-do", "Reminders" })
+            {
+                Assert.Contains("Add to " + list, boxes.Keys);
+            }
+
+            Type(boxes["Add to Ideas"], "AppLab idea one");
+            Type(boxes["Add to Reminders"], "AppLab stretch in 1 minute");
+            Sta.DoEvents();
+            Assert.Contains(board.Items, i => i is { List: BoardList.Ideas, Text: "AppLab idea one" });
+            Assert.Contains(board.Items, i => i.List == BoardList.Reminders && i.Text == "AppLab stretch" && i.Due == BoardScenes.Now.AddMinutes(1));
+
+            var (_, small, _) = Show(BoardScenes.Empty(BoardScenes.Now), PageRenderer.Minimum);
+            PageRenderer.Save(small, "empty-minimum");
+
+            // Typing a reminder says when it will pop up.
+            var (_, typing, _) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            Named<System.Windows.Controls.TextBox>(typing)["Add to Reminders"].Text = "Call the plumber tomorrow 5 pm";
+            PageRenderer.Save(typing, "add-reminder-preview");
+            Assert.Contains(PageRenderer.Descendants<TextBlock>(typing), t => t.Text == "Pops up tomorrow 5:00 PM." && Shown(t));
+        });
+    }
+
+    [Fact]
+    public void Search_filters_every_list_and_says_when_nothing_matches()
+    {
+        Sta.Run(() =>
+        {
+            var (_, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            var search = Named<System.Windows.Controls.TextBox>(host)["Search notes"];
+
+            search.Text = "timer";
+            Sta.DoEvents();
+            PageRenderer.Save(host, "search-results");
+            var found = AllNotes(host).Where(n => Shown(n.Card)).ToList();
+            Assert.Equal(2, found.Count);
+            Assert.All(found, n => Assert.Contains("timer", n.Item.Text, StringComparison.OrdinalIgnoreCase));
+
+            search.Text = "zebra crossing";
+            Sta.DoEvents();
+            PageRenderer.Save(host, "search-none");
+            Assert.Contains(PageRenderer.Descendants<TextBlock>(host), t => t.Text == "No notes match “zebra crossing”." && Shown(t));
+
+            Press(search, Key.Escape);
+            Sta.DoEvents();
+            Assert.Equal(string.Empty, search.Text);
+            Assert.Equal(board.Items.Count, AllNotes(host).Count(n => Shown(n.Card)));
+        });
+    }
+
+    [Fact]
+    public void A_note_opens_in_the_panel_and_its_edits_are_kept()
+    {
+        Sta.Run(() =>
+        {
+            foreach (var (size, name) in new[] { (PageRenderer.Default, "panel-long-idea"), (PageRenderer.Minimum, "panel-long-idea-minimum") })
+            {
+                var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), size);
+                var idea = board.Items.Single(i => i.Text.StartsWith("A voice-first", StringComparison.Ordinal));
+                page.OpenNote(idea.Id, focusEditor: false);
+                Sta.DoEvents();
+                PageRenderer.Save(host, name);
+
+                var editor = Named<System.Windows.Controls.TextBox>(host)["Note text"];
+                Assert.True(Shown(editor));
+                Assert.Equal(idea.Text, editor.Text);
+                if (size == PageRenderer.Default)
+                {
+                    // Room to read: the long note gets a tall editor, and its details (done, list) stay in view below.
+                    Assert.True(editor.ActualHeight >= 250, $"the editor is {editor.ActualHeight:0} px tall");
+                    var lists = Named<System.Windows.Controls.RadioButton>(host)["Reminders"];
+                    var paneScroll = Ancestor<ScrollViewer>(lists);
+                    Assert.True(lists.TransformToAncestor(paneScroll).TransformBounds(new Rect(lists.RenderSize)).Bottom <= paneScroll.ViewportHeight + 0.5);
+                }
+
+                editor.Text += " It could also read the recipe out loud";
+                Press(editor, Key.Escape); // closes the panel, saving the text
+                Sta.DoEvents();
+                Assert.EndsWith("read the recipe out loud", board.Items.Single(i => i.Id == idea.Id).Text);
+                Assert.False(Shown(editor));
+            }
+        });
+    }
+
+    [Fact]
+    public void A_reminder_time_can_be_changed_the_way_you_say_it()
+    {
+        Sta.Run(() =>
+        {
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            var bank = board.Items.Single(i => i.Text == "Call the bank about the new card");
+            page.OpenNote(bank.Id, focusEditor: false);
+            Sta.DoEvents();
+            PageRenderer.Save(host, "panel-reminder");
+
+            var time = Named<System.Windows.Controls.TextBox>(host)["Change the reminder time"];
+            time.Text = "tomorrow 5 pm";
+            Sta.DoEvents();
+            PageRenderer.Save(host, "panel-reminder-new-time");
+            Press(time, Key.Enter);
+            Sta.DoEvents();
+            var moved = board.Items.Single(i => i.Id == bank.Id);
+            Assert.Equal(new DateTimeOffset(2026, 12, 1, 17, 0, 0, BoardScenes.Now.Offset), moved.Due);
+            Assert.False(moved.Notified);
+        });
+    }
+
+    [Fact]
+    public void Keys_open_tick_and_delete_a_note_and_undo_puts_it_back()
+    {
+        Sta.Run(() =>
+        {
+            var (_, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            Border Card(string text) => AllNotes(host).Single(n => n.Item.Text == text).Card;
+
+            Press(Card("Renew passport"), Key.Space);
+            Sta.DoEvents();
+            Assert.True(board.Items.Single(i => i.Text == "Renew passport").Done);
+
+            Press(Card("Renew passport"), Key.Enter);
+            Sta.DoEvents();
+            Assert.Equal("Renew passport", Named<System.Windows.Controls.TextBox>(host)["Note text"].Text);
+            Press(Named<System.Windows.Controls.TextBox>(host)["Note text"], Key.Escape);
+            Sta.DoEvents();
+
+            var before = board.Items.Single(i => i.Text == "Book a table for Friday dinner");
+            Press(Card(before.Text), Key.Delete);
+            Sta.DoEvents();
+            Assert.DoesNotContain(board.Items, i => i.Id == before.Id);
+            PageRenderer.Save(host, "undo-bar");
+            var undo = Named<System.Windows.Controls.Button>(host)["Undo"];
+            Assert.True(Shown(undo));
+            undo.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Sta.DoEvents();
+            Assert.Equal(before, board.Items.Single(i => i.Id == before.Id));
+        });
+    }
+
+    [Fact]
+    public void Other_states_render()
+    {
+        Sta.Run(() =>
+        {
+            // Many notes: every list scrolls on its own.
+            var (_, many, _) = Show(BoardScenes.Many(BoardScenes.Now), PageRenderer.Default);
+            PageRenderer.Save(many, "many-default");
+            Ancestor<ScrollViewer>(Notes(many, BoardList.Ideas)[0].Card).ScrollToVerticalOffset(420);
+            PageRenderer.Save(many, "many-scrolled");
+
+            // Dragging a note between two to-dos: the drop line and the list's outline; and a note under the pointer.
+            var (page, host, board) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            page.ShowDropTarget(BoardList.Todo, 1);
+            var hovered = AllNotes(host).Single(n => n.Item.Text == "Pricing tiers: free, plus and family").Card;
+            hovered.RaiseEvent(new System.Windows.Input.MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+            PageRenderer.Save(host, "drag-and-hover");
+
+            // The voice phrases panel.
+            var (_, phrases, _) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Default);
+            Named<System.Windows.Controls.Button>(phrases)["Voice phrases"].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Sta.DoEvents();
+            PageRenderer.Save(phrases, "voice-phrases");
+
+            // A note's menu (drawn on its own; menus open in a window of their own).
+            var menu = page.MenuFor(board.Items.Single(i => i.Text == "Renew passport"));
+            PageRenderer.SaveAlone(menu, "menu");
+
+            // “Show my reminders” on a narrow window: the board scrolls to the list and outlines it.
+            var (narrowPage, narrow, _) = Show(BoardScenes.Mixed(BoardScenes.Now), PageRenderer.Minimum);
+            narrowPage.Highlight(BoardList.Reminders);
+            PageRenderer.Layout(narrow, PageRenderer.Minimum);
+            PageRenderer.Save(narrow, "show-my-reminders-minimum");
+            var reminders = Column(narrow, BoardList.Reminders);
+            var boardView = BoardScroll(narrow);
+            var seen = reminders.TransformToAncestor(boardView).TransformBounds(new Rect(reminders.RenderSize));
+            Assert.True(seen.Left >= -0.5 && seen.Right <= boardView.ViewportWidth + 0.5, $"Reminders is at {seen.Left:0}-{seen.Right:0} of {boardView.ViewportWidth:0}");
+        });
+    }
+
+    [Fact]
+    public void Secondary_text_is_readable_on_every_note_colour()
+    {
+        foreach (var list in Enum.GetValues<BoardList>())
+        {
+            var paper = Theme.ListColours[list];
+            foreach (var (name, ink) in new[] { ("ink", Theme.ListInk[list]), ("muted", Theme.Muted), ("accent", Theme.Accent), ("text", Theme.Text) })
+            {
+                Assert.True(Contrast(ink, paper) >= 4.5, $"{name} on {list}: {Contrast(ink, paper):0.00}");
+            }
+        }
+
+        foreach (var (name, fore, back) in new[]
+        {
+            ("overdue chip", System.Windows.Media.Brushes.White, Theme.Danger),
+            ("danger on reminders", Theme.Danger, Theme.ListColours[BoardList.Reminders]),
+            ("overdue jump", Theme.Danger, Theme.DangerSoft),
+            ("warning", Theme.Warning, Theme.Background),
+            ("done note", Theme.Muted, Theme.DoneCard),
+            ("muted on the page", Theme.Muted, Theme.Background),
+            ("search match", Theme.Text, Theme.SearchMatch),
+        })
+        {
+            Assert.True(Contrast(fore, back) >= 4.5, $"{name}: {Contrast(fore, back):0.00}");
+        }
+    }
+
+    // ---- helpers ----
+
+    private static (IdeasPage Page, FrameworkElement Host, BoardStore Board) Show(BoardStore board, Size size)
+    {
+        var page = new IdeasPage(board, () => BoardScenes.Now);
+        return (page, PageRenderer.Host(page, size), board);
+    }
+
+    private static BoardStore IdeasOnly()
+    {
+        var now = BoardScenes.Now;
+        var board = new BoardStore(null, () => now);
+        board.Add(BoardList.Ideas, "Offline voice search for the photo library");
+        board.Add(BoardList.Ideas, "A voice game where kids guess animal sounds");
+        board.Add(BoardList.Ideas, BoardScenes.LongIdea);
+        return board;
+    }
+
+    private static List<(Border Card, BoardItem Item)> AllNotes(DependencyObject root) =>
+        PageRenderer.Descendants<Border>(root).Where(b => b.Tag is BoardItem).Select(b => (b, (BoardItem)b.Tag)).ToList();
+
+    private static List<(Border Card, BoardItem Item)> Notes(DependencyObject root, BoardList list) =>
+        AllNotes(root).Where(n => n.Item.List == list).ToList();
+
+    /// <summary>A list's column: the border around its title, add box and notes.</summary>
+    private static FrameworkElement Column(DependencyObject root, BoardList list) =>
+        Ancestor<Border>(Named<System.Windows.Controls.TextBox>(root)["Add to " + Theme.ListName(list)]);
+
+    private static ScrollViewer BoardScroll(DependencyObject root) =>
+        PageRenderer.Descendants<ScrollViewer>(root).First(s => s.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled && s.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto);
+
+    private static Dictionary<string, T> Named<T>(DependencyObject root)
+        where T : DependencyObject =>
+        PageRenderer.Descendants<T>(root).Where(e => AutomationProperties.GetName(e) is { Length: > 0 }).GroupBy(AutomationProperties.GetName).ToDictionary(g => g.Key, g => g.First());
+
+    private static T Ancestor<T>(DependencyObject node)
+        where T : DependencyObject
+    {
+        for (var parent = VisualTreeHelper.GetParent(node); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+        {
+            if (parent is T match)
+            {
+                return match;
+            }
+        }
+
+        throw new InvalidOperationException($"no {typeof(T).Name} above {node}");
+    }
+
+    /// <summary>Visible on the page (offscreen, IsVisible is always false, so the Visibility chain is checked).</summary>
+    private static bool Shown(DependencyObject node)
+    {
+        for (var at = node; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at is UIElement { Visibility: not Visibility.Visible })
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void Type(System.Windows.Controls.TextBox box, string text)
+    {
+        box.Text = text;
+        Press(box, Key.Enter);
+    }
+
+    /// <summary>A key press as the input system raises it: the tunnelling preview, then the bubbling event.</summary>
+    private static void Press(UIElement target, Key key)
+    {
+        var source = new FakeSource();
+        var preview = new System.Windows.Input.KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        target.RaiseEvent(preview);
+        if (!preview.Handled)
+        {
+            target.RaiseEvent(new System.Windows.Input.KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+        }
+    }
+
+    private static double Contrast(System.Windows.Media.Brush a, System.Windows.Media.Brush b)
+    {
+        static double Channel(byte v) => v / 255.0 <= 0.04045 ? v / 255.0 / 12.92 : Math.Pow(((v / 255.0) + 0.055) / 1.055, 2.4);
+        static double Luminance(System.Windows.Media.Color c) => (0.2126 * Channel(c.R)) + (0.7152 * Channel(c.G)) + (0.0722 * Channel(c.B));
+
+        var (x, y) = (Luminance(((SolidColorBrush)a).Color), Luminance(((SolidColorBrush)b).Color));
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    /// <summary>Key events need a presentation source; offscreen there is none, so this stands in.</summary>
+    private sealed class FakeSource : PresentationSource
+    {
+        public override Visual RootVisual { get; set; } = null!;
+
+        public override bool IsDisposed => false;
+
+        protected override CompositionTarget GetCompositionTargetCore() => null!;
     }
 }

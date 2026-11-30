@@ -44,11 +44,34 @@ internal static class PageRenderer
         }
     }
 
+    /// <summary>Draws an element that can't be hosted (a menu) at its own size, on the page background.</summary>
+    public static string SaveAlone(FrameworkElement element, string name)
+    {
+        element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var size = element.DesiredSize;
+        element.Arrange(new Rect(size));
+        element.UpdateLayout();
+        Sta.DoEvents();
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(UI.Theme.Background, null, new Rect(0, 0, size.Width + 32, size.Height + 32));
+            dc.DrawRectangle(new VisualBrush(element) { Stretch = Stretch.None }, null, new Rect(16, 16, size.Width, size.Height));
+        }
+
+        return Write(visual, new Size(size.Width + 32, size.Height + 32), name);
+    }
+
     public static string Save(FrameworkElement host, string name)
     {
         Layout(host, new Size(host.Width, host.Height));
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(host.Width * Scale), (int)Math.Ceiling(host.Height * Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
-        bitmap.Render(host);
+        return Write(host, new Size(host.Width, host.Height), name);
+    }
+
+    private static string Write(Visual visual, Size size, string name)
+    {
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width * Scale), (int)Math.Ceiling(size.Height * Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var png = new MemoryStream();

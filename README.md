@@ -163,7 +163,7 @@ Say it and it's filed as a sticky note in the app window (**Idea board** page), 
 - Requests that **name a list** (“add … to my to-do list”) work with Ctrl+Win dictation; looser ones (“remind me…”, “note down…”) need “Hey Jarvis”, so dictating “please remind me to send the slides” to a colleague still types it.
 - **Nowhere to type?** If you dictate with `Ctrl`+`Win` with no text box in focus (desktop, taskbar, a file or chat list, a button), what you say is saved on the board instead of lost: a task with a future time (“call the bank tomorrow at 11”) becomes a reminder, a task (“I have to …”, “buy milk”) a to-do, anything else an idea.
 - Reminder times: “in 10 minutes”, “at 5:30 pm”, “tonight”, “tomorrow morning”, “on Friday at 10 am”, “next Monday”. When one is due, a card appears in the bottom-right corner (without taking keyboard focus) with **Done**, **Snooze 10 min** and **Open board**. Reminders that came due while the app was closed appear when it starts.
-- In the window: type a note in a column's box and press Enter; tick the checkbox when done; drag a note to reorder it or onto another list; double-click to edit; right-click to move, snooze or delete.
+- In the window: type a note in a list's box and press Enter; click a note to read and edit all of it in the side panel (and change a reminder's time by typing “tomorrow 5 pm”); tick it when done; drag it to reorder it or onto another list; `Ctrl`+`F` searches every list; Delete can be undone. Long notes are cut to a few lines on the board, lists with notes get the room, and overdue reminders are grouped and marked in red.
 - Notes are saved in `%APPDATA%\VoiceAssistant\board.json`, on this PC only.
 
 The board lives in its own project (`src/VoiceAssistant.Board`, no Windows code) so it can become a separate app later. Full behaviour: [docs/specs/idea-board.md](docs/specs/idea-board.md).
@@ -251,6 +251,7 @@ Microphone ─┬─ (Ctrl+Win held) ─────────────► 
 | `src/VoiceAssistant.App` | App window (Home, Idea board, Settings, Help), tray, reminder pop-ups, overlay, microphone, key hook, clipboard paste, UI Automation, the AI brain's llama.cpp server and download |
 | `tests/VoiceAssistant.Core.Tests` | xUnit tests (the executable form of [docs/specs](docs/specs/README.md)) |
 | `tests/VoiceAssistant.Board.Tests` | xUnit tests for the idea board |
+| `tests/VoiceAssistant.App.Tests` | Draws the Idea board page offscreen at the window's default and minimum sizes, checks its layout and saves PNGs of each state (no window is shown) |
 | `tests/NavigationLab` | Test pages and a self-test script for voice navigation on real browsers |
 | `tools/SpeechBench` | Benchmarks, live microphone diagnostics, noisy-room replay |
 | `tools/ModelConvert` | Converts Hugging Face Whisper checkpoints to ggml (how the Hindi + English model is built) |

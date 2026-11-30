@@ -3,6 +3,19 @@ namespace VoiceAssistant.App.UI;
 /// <summary>Everything the user can say, grouped. Shown on the Help page (searchable) and kept in one place.</summary>
 internal static class HelpText
 {
+    /// <summary>What to say to fill the idea board (also the board page's “Voice phrases” panel).</summary>
+    public static readonly string[] BoardPhrases =
+    [
+        "Tap Ctrl+Win: “Add to my ideas, a voice game for kids”, tap again → filed on the board, not typed",
+        "Ctrl+Win dictation with no text box in focus (desktop, a list) → saved on the board: a task with a time → Reminders, “I have to …” / “buy milk” → To-do, else Ideas",
+        "“Add renew passport to my to-do list” · “Add to brainstorming, pricing ideas”",
+        "“Hey Jarvis, remind me to call mom tomorrow at 5 pm” → a reminder pops up then",
+        "“Hey Jarvis, note down that the demo needs subtitles” → Ideas",
+        "“Hey Jarvis, show my ideas / reminders / to-do list / board”",
+        "“Hey Jarvis, mark renew passport as done”",
+        "Times: in 10 minutes · in an hour · tonight · tomorrow at 9 · on Friday at 10 am · next Monday",
+    ];
+
     public static readonly IReadOnlyList<(string Title, string[] Lines)> Sections =
     [
         ("Dictate anywhere", [
@@ -16,14 +29,8 @@ internal static class HelpText
             "Alt+Shift+H → Hindi + English (typed in Roman letters); press again for English",
         ]),
         ("Idea board", [
-            "Tap Ctrl+Win: “Add to my ideas, a voice game for kids”, tap again → filed on the board, not typed",
-            "Ctrl+Win dictation with no text box in focus (desktop, a list) → saved on the board: a task with a time → Reminders, “I have to …” / “buy milk” → To-do, else Ideas",
-            "“Add renew passport to my to-do list” · “Add to brainstorming, pricing ideas”",
-            "“Hey Jarvis, remind me to call mom tomorrow at 5 pm” → a reminder pops up then",
-            "“Hey Jarvis, note down that the demo needs subtitles” → Ideas",
-            "“Hey Jarvis, show my ideas / reminders / to-do list / board”",
-            "“Hey Jarvis, mark renew passport as done”",
-            "Times: in 10 minutes · in an hour · tonight · tomorrow at 9 · on Friday at 10 am · next Monday",
+            .. BoardPhrases,
+            "On the Idea board page: Ctrl+F searches every list · click a note (or Enter) to read and edit it · Delete removes it and Undo brings it back",
         ]),
         ("Voice commands (start with “Hey Jarvis”)", [
             "“Open Notepad” · “Open Chrome” · “Open GitHub Copilot” · “Switch to Chrome”",
