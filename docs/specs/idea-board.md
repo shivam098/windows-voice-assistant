@@ -138,35 +138,45 @@ Reminders and outlines it), **Search notes**, **Show done** and **Voice phrases*
   to say to fill it (“Tap Ctrl+Win, say “Add to my ideas, a voice game for kids” and tap Ctrl+Win again.”). A list with
   notes is never narrower than 216 px or wider than 432 px (a readable line), an empty one never narrower than 184 px.
   When the window is too narrow for all four (its minimum size, or with the note panel open), the board scrolls
-  sideways: its scroll bar, Shift + mouse wheel, or dragging a note near its side.
+  sideways: its scroll bar, Shift + mouse wheel, or dragging a note near its side. A side where the board is cut off
+  fades softly into the page (only while it's cut off; it never takes a click or a drop), and opening a note scrolls
+  its whole list into view, clear of the fade.
 - **Add box** at the top of each list: a + icon and a placeholder (“Add an idea”); screen readers hear “Add to Ideas”,
   “Add to Brainstorm”, “Add to To-do” and “Add to Reminders”. Enter adds, Esc clears. The Reminders box understands the
   same times as voice and says what will happen as you type (“Pops up tomorrow 5:00 PM.” or “No time yet, so it won't
-  pop up.”).
+  pop up.”). A time that has already gone (“today 9 am” in the afternoon) is called out in red: “That time has passed,
+  so it would pop up right away.” Enter still adds it.
 - **Notes** show a done check box and their text, cut to five lines (two for done notes) with **Read more** when there
   is more, so a long note never hides the rest of its list. A reminder's time is a chip: red with a warning icon when
   overdue, in the accent colour later today, quiet after that. Overdue reminders also show **Snooze 10 min**.
   Reminders are grouped **Overdue**, **Today**, **Later** and **No time**.
 - **Quick actions** on a note when you point at it or it has keyboard focus: Copy text, Delete and More (its menu). The
   menu (also on right-click and Shift+F10): Open, Copy text, Mark done / not done, Move to, Move up / down, Snooze 10
-  minutes (reminders) and Delete.
+  minutes (reminders), Delete and, when its list's Done heading shows **Clear**, Clear done notes.
 - **The note panel.** Click a note (without dragging it), double-click it or press Enter to open it beside the board;
   the board stays usable (the panel takes room from it rather than covering it). The panel has the whole text in an
   editor on the note's colour, Done, its list (click another one to move it), when it was added and, for reminders,
   the time: type a new one the way you'd say it (“tomorrow 5 pm”, “in 2 hours”) and press Enter (it can pop up
-  again), or Snooze when it's overdue. Copy text and Delete are at the bottom. Edits are saved when you leave the text,
-  switch notes, close the panel (Esc or its close button) or leave the page; Enter saves and goes back to the note.
+  again), or Snooze when it's overdue. A time that has already gone gets the same red warning as in the add box.
+  Copy text and Delete are at the bottom. Edits are saved when you leave the text, switch notes, close the panel (Esc
+  or its close button) or leave the page; Enter saves and goes back to the note. Saving never moves the cursor: the
+  editor's text is only replaced when the note was changed somewhere else (by voice, say), and then the cursor and
+  selection stay where they were.
 - **Undo.** Deleting a note (its button, the menu or the Delete key) shows “Note deleted · Undo” at the bottom for six
   seconds (it stays while you point at it; Ctrl+Z works too); Undo puts the note back exactly as it was. Each list's
-  **Done** heading has **Clear**, which deletes its done notes, also with Undo.
+  **Done** heading has **Clear**, which deletes its done notes, also with Undo. Deletes and clears made while the bar
+  is up join it (“3 notes deleted”), and one Undo puts all of them back. Short notices (“Copied”, or that the
+  clipboard was busy) show above the bar and never replace it.
 - **Search** (Ctrl+F, from anywhere in the window) shows only the notes with all the words typed, in every list and
-  done notes too, with the words highlighted; a long note shows the part that matches. Lists without matches say “No
-  matches”; when nothing matches, the board says so and offers Clear search. Esc clears it.
+  done notes too, with the words highlighted; a long note shows the part that matches. It filters once you pause
+  typing (150 ms; emptying the box shows everything at once). Lists without matches say “No matches”; when nothing
+  matches, the board says so and offers Clear search. Esc clears it.
 - **Voice phrases** opens the panel with what to say to fill the board (the Idea board lines of What you can say).
-- **Keys:** Tab goes through the header, then each list's add box and its notes (one stop per list). In a list the
-  arrow keys move between notes (Left and Right to the next list), Home and End to the ends; Enter opens a note, Space
-  ticks it off, Delete deletes it, Ctrl+C copies it, Ctrl+Up and Ctrl+Down move it in its list. Esc closes the panel
-  or clears the search.
+- **Keys:** Tab goes through the header, then each list's add box, its notes (one stop), its Done heading's **Clear**
+  (one stop) and its done notes (one stop). In a list the arrow keys move between notes (Left and Right to the next
+  list), Home and End to the ends; Enter opens a note, Space ticks it off, Delete deletes it, Ctrl+C copies it,
+  Ctrl+Up and Ctrl+Down move it in its list. Esc closes the panel or clears the search. A held key acts once: holding
+  Delete or Space deletes or ticks off one note, not the list it moves down (the arrow keys still repeat).
 - **Drag a note** to reorder it, or onto another column to move it there (a line shows where it will land; dropping on
   a column's title or add box puts it at the top). The column scrolls when you drag near its top or bottom, the board
   when you drag near its sides. New notes go on top. Reminders always stay in time order, so dragging onto Reminders
@@ -175,12 +185,19 @@ Reminders and outlines it), **Search notes**, **Show done** and **Voice phrases*
   turn it off to hide them.
 - “Show my reminders” (and the other lists) opens the window, scrolls to that list and briefly outlines it.
 - Times keep up by themselves: a reminder moves to Overdue when its time comes.
+- **Redraws stay cheap on a long board.** A note that didn't change keeps its card: a change redraws only the notes it
+  touched, and a search only hides, shows and re-highlights cards (and highlights only the part of a long note a card
+  can show). While another page (or the tray) is showing, changes wait and the board draws once when it shows again.
+  The clock (every 30 seconds) only updates the times shown (“In 20 min”), unless a reminder moves to another group.
+  Right-click menus are filled as they open.
 - Motion: new and moved notes fade in, the panel slides in and the undo bar rises; none of it when Windows' animation
   effects are off.
 
 `tests/VoiceAssistant.App.Tests` lays the page out offscreen at the window's default and minimum sizes with made-up
-boards, checks the layout (a long note is cut short and the next one stays in view; the add boxes keep their names)
-and saves a PNG of each state.
+boards, checks the layout (a long note is cut short and the next one stays in view; the add boxes keep their names;
+every button has a name a screen reader can say) and the behaviour above, and saves a PNG of each state.
+`IdeasPagePerformance` in the same project times redraws at 100 and 500 notes and with a 20,000-character note; it only
+prints the times, so CI leaves it out (`--filter Category=Performance` runs it).
 
 ## Reminder pop-ups
 

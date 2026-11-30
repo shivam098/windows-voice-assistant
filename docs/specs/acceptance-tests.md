@@ -89,10 +89,18 @@ navigation scenarios run with `tests/NavigationLab/run.ps1`.
 | B20 | Select a note, press Delete, then Undo (or Ctrl+Z) | “Note deleted · Undo”; the note comes back in the same place |
 | B21 | Make the window as small as it goes; say “Hey Jarvis, show my reminders” | The lists keep their width and the board scrolls sideways to Reminders, outlined |
 | B22 | Keyboard only: Tab to a list, arrow keys, Space, Enter, Esc | Moves between notes, ticks one off (focus stays in the list), opens and closes the panel; focus is always visible |
+| B23 | Select a note and hold Delete for two seconds; then hold Space on the next one | One note deleted and one ticked off, not the whole list; Undo brings the deleted one back |
+| B24 | Delete three notes in a row, then Clear a list's two done notes, all within six seconds; Copy a note; press Undo once | The bar counts them (“5 notes deleted”); “Copied” shows above it without hiding it; one Undo puts every note back in its place |
+| B25 | Keyboard only: Tab past a list's notes to its Done heading's Clear and press Enter; on another list, Shift+F10 › Clear done notes | Each list's done notes are cleared, with Undo; focus stays in the list |
+| B26 | At 2 pm, type “Water the lawn today 9 am” in the Reminders box; open a reminder and type “today 9 am” as its new time | Both say in red “That time has passed, so it would pop up right away.”; Enter still sets it |
+| B27 | Open “Call mom” in the panel; type “ and dad ” at the end; Alt+Tab away and back (or right-click the text); type “today” | “Call mom and dad today”: the cursor never jumps to the start |
+| B28 | Open a note; point at a note in another list and press its Delete | That note is deleted; focus stays in the panel's text |
+| B29 | Window at its minimum size, or with the panel open on a note in each list in turn | A soft fade on each side where the board is cut off, gone when it isn't; the open note's whole list is in view; a note still drags across the fade |
 
-B5–B6 and B10–B11 are also covered by unit tests (`tests/VoiceAssistant.Board.Tests`, `BoardVoiceTests`). B16–B21 are
-also covered offscreen by `tests/VoiceAssistant.App.Tests`, which draws the page at the window's default and minimum
-sizes and saves PNGs of each state in its test output (`renders/`).
+B5–B6 and B10–B11 are also covered by unit tests (`tests/VoiceAssistant.Board.Tests`, `BoardVoiceTests`). B16–B27 and
+B29 are also covered offscreen by `tests/VoiceAssistant.App.Tests` (with simulated key repeats and focus changes; real
+keyboard focus, B28, needs a window), which draws the page at the window's default and minimum sizes and saves PNGs of
+each state in its test output (`renders/`).
 
 ## AI brain (Settings › AI brain downloaded and ready)
 
