@@ -718,21 +718,13 @@ public sealed partial class InteractionController
 
         // Select, then delete or type over the selection: the arrow keys move in the app's own units.
         _desktop.PressKeysRepeated("Shift+Left", plan.Delete);
-        var replaced = true;
         if (plan.Insert.Length > 0)
         {
             var typed = _desktop.TypeText(plan.Insert);
             Trace?.Invoke($"replace insert into {LogName(typing ? _target : _desktop.GetForegroundWindow())}: {Describe(typed)}");
             if (typed.Outcome == TypeOutcome.NotTaken)
             {
-                // The words are still selected: Right drops the selection at its end without deleting anything, so the
-                // next phrase isn't typed over them.
-                if (plan.Delete > 0)
-                {
-                    _desktop.PressKeys("Right");
-                }
-
-                replaced = false;
+                return GiveBackUntakenReplace(plan, typing, heard);
             }
         }
         else
@@ -746,12 +738,6 @@ public sealed partial class InteractionController
         }
 
         ForgetTypedLengths();
-        if (!replaced)
-        {
-            Report(StatusKind.Warning, "Nothing took the text, so nothing was replaced.", heard);
-            return false;
-        }
-
         var rest = plan.TextAfterEdit;
         _typedTail = Tail(rest);
         _boxHadText = rest.Length > 0;
@@ -759,6 +745,43 @@ public sealed partial class InteractionController
         _endsSentence = rest.TrimEnd(' ').Length == 0 || rest.TrimEnd(' ')[^1] is '.' or '!' or '?' or '\n' or ':';
         Report(StatusKind.Success, DescribeEdit(edit), heard);
         return true;
+    }
+
+    /// <summary>
+    /// Nothing took a replacement, so the old words are still selected. Shift+Right gives the selection back a character
+    /// at a time, which leaves the cursor where it was in every kind of text box (a plain Right lands one past the
+    /// selection's start in classic Windows edit boxes, mid-word). That's done only while the box still shows the
+    /// selection: otherwise (the box can't be read, the app is busy, the selection is gone) the cursor could be anywhere,
+    /// so no more keys are pressed and typing stops rather than go on at an unknown position.
+    /// </summary>
+    private bool GiveBackUntakenReplace(EditPlan plan, bool typing, string heard)
+    {
+        ForgetTypedLengths();
+        if (_desktop.ReadTextBeforeCaret() is { HasSelection: true })
+        {
+            _desktop.PressKeysRepeated("Shift+Right", plan.Delete);
+            if (plan.KeepAfter > 0)
+            {
+                _desktop.PressKeysRepeated("Right", plan.KeepAfter);
+            }
+
+            Report(StatusKind.Warning, "Nothing took the text, so nothing was replaced.", heard);
+            return false;
+        }
+
+        Trace?.Invoke("replace not taken: selection not confirmed, cursor left as it is");
+        if (Mode == InteractionMode.Dictation)
+        {
+            Awake();
+        }
+
+        Report(
+            StatusKind.Warning,
+            typing
+                ? "Nothing took the text, so nothing was replaced. I can't tell where the cursor is now, so I stopped typing. Click where you want to go on and say “start typing”."
+                : "Nothing took the text, so nothing was replaced. I can't tell where the cursor is now: click where you want it.",
+            heard);
+        return false;
     }
 
     /// <summary>Lengths of earlier phrases no longer match the text, so "scratch that" can't undo by length any more.</summary>

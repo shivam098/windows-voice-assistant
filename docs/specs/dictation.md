@@ -134,7 +134,7 @@ leading space when the box already ends in a non-space character.
 | Ctrl+Win dictation | Saved on the idea board like dictation with no text box (“Nothing took the text, so I saved it. Added to Ideas: …”), and kept for Paste last dictation. If only some lines went in, all of it is saved (“Only part of the text went in, so I saved all of it.”) |
 | Paste last dictation | “Nothing took the text. Click in a text box and try again.” Never filed on the board |
 | Voice typing | Kept for tray › “Copy text that wasn't typed”; typing stops, as when focus moves to another window |
-| “Replace the word … with …” | Nothing is changed: the selected word is unselected (Right), and the pill says “Nothing took the text, so nothing was replaced.” |
+| “Replace the word … with …” | Nothing is changed. If the box still shows the old words selected, Shift+Right gives the selection back a character at a time (a plain Right would leave the cursor mid-word in classic Windows edit boxes), the cursor ends up where it was, and the pill says “Nothing took the text, so nothing was replaced.” If the selection can't be confirmed (the box can't be read, the app is busy, the selection is gone), no more keys are pressed and typing stops, saying so: nothing is typed at an unknown cursor position |
 | An AI brain plan's typing step | The plan stops there (“Nothing took the text.”), so a following Enter or send acts on nothing |
 
 An unknown outcome (synthesised keystrokes, or the clipboard couldn't be used for delayed rendering) is treated as typed.
