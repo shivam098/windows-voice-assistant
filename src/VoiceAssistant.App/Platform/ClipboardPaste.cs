@@ -367,13 +367,14 @@ internal static partial class ClipboardPaste
                     return true;
 
                 case WM_RENDERALLFORMATS:
-                    // The window closes while the text is still only offered (the clipboard couldn't be restored): leave
-                    // the text there rather than an entry with nothing in it.
+                    // The window closes while it still owns the clipboard. Windows asks even when nothing is left to
+                    // render (an empty previous clipboard was restored), so render only while the text is still there:
+                    // the restore failed, and the text beats an entry with nothing in it.
                     if (OpenClipboard(Window))
                     {
                         try
                         {
-                            if (GetClipboardOwner() == Window)
+                            if (GetClipboardOwner() == Window && IsClipboardFormatAvailable(CF_UNICODETEXT))
                             {
                                 Render();
                             }
