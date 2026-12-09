@@ -82,25 +82,25 @@ public partial class OverlayWindow : Window
     /// <summary>
     /// Shows the mode, or <paramref name="activity"/> instead when there is one. During Ctrl+Win dictation,
     /// <see cref="DictationLabels.Listening"/> shows the level meter and how to finish, then
-    /// <see cref="DictationLabels.Transcribing"/> animates until the text is typed.
+    /// <see cref="DictationLabels.Transcribing"/> and <see cref="DictationLabels.Pasting"/> animate until the text is typed.
     /// </summary>
     public void ShowMode(InteractionMode mode, string? activity = null)
     {
-        if (_dictating && activity is not (null or DictationLabels.Listening or DictationLabels.Transcribing))
+        if (_dictating && activity is not (null or DictationLabels.Listening or DictationLabels.Transcribing or DictationLabels.Pasting))
         {
             // A Ctrl+Win dictation owns the pill until its text is typed; voice activity must not hide its meter.
             activity = _activity;
         }
 
         var wasListening = _activity == DictationLabels.Listening;
-        var wasDictationTranscribing = _dictating && _activity == DictationLabels.Transcribing;
+        var wasDictationWorking = _dictating && IsWorking(_activity);
         _mode = mode;
         _activity = activity;
         var listening = activity == DictationLabels.Listening;
-        var transcribing = activity == DictationLabels.Transcribing;
+        var working = IsWorking(activity);
 
-        // Only the Transcribing that follows a dictation recording belongs to it (commands are transcribed too).
-        _dictating = listening || (transcribing && _dictating);
+        // Only the Transcribing (then Pasting) that follows a dictation recording belongs to it (commands are transcribed too).
+        _dictating = listening || (working && _dictating);
         LevelMeter.Visibility = listening ? Visibility.Visible : Visibility.Collapsed;
         Dot.Visibility = listening ? Visibility.Collapsed : Visibility.Visible;
         HintText.Visibility = listening ? Visibility.Visible : Visibility.Collapsed;
@@ -120,20 +120,23 @@ public partial class OverlayWindow : Window
 
         if (activity is not null)
         {
-            ModeText.Text = transcribing ? activity.TrimEnd('…') : activity;
+            ModeText.Text = working ? activity.TrimEnd('…') : activity;
             Dot.Fill = listening ? Brush("#EA4335") : Brush("#FBBC04");
         }
 
-        SetTranscribing(transcribing);
-        if (wasDictationTranscribing && !_dictating)
+        SetTranscribing(working);
+        if (wasDictationWorking && !_dictating)
         {
-            // The words heard while recording stayed on screen during transcription; the typed text replaces them.
+            // The words heard while recording stayed on screen until now; the typed text replaces them.
             LiveText.Text = string.Empty;
             LiveText.Visibility = Visibility.Collapsed;
         }
 
         UpdateVisibility();
     }
+
+    /// <summary>Turning the recording into text, or waiting for the app to take it: animated dots, preview dimmed.</summary>
+    private static bool IsWorking(string? activity) => activity is DictationLabels.Transcribing or DictationLabels.Pasting;
 
     /// <summary>Moves the level meter while Ctrl+Win dictation records (<paramref name="level"/> from 0 to 1).</summary>
     public void ShowInputLevel(float level)
@@ -186,7 +189,7 @@ public partial class OverlayWindow : Window
         const int MaxChars = 150;
         if (string.IsNullOrEmpty(text))
         {
-            if (_dictating && _activity == DictationLabels.Transcribing)
+            if (_dictating && IsWorking(_activity))
             {
                 // Keep the last preview on screen until the transcription is typed.
                 return;
@@ -206,7 +209,7 @@ public partial class OverlayWindow : Window
         }
 
         LiveText.Text = text;
-        LiveText.Opacity = _activity == DictationLabels.Transcribing ? 0.6 : 1;
+        LiveText.Opacity = IsWorking(_activity) ? 0.6 : 1;
         LiveText.Visibility = Visibility.Visible;
         MessageText.Visibility = Visibility.Collapsed;
         HeardText.Visibility = Visibility.Collapsed;

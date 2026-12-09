@@ -31,13 +31,15 @@ navigation scenarios run with `tests/NavigationLab/run.ps1`.
 | D8 | Tray › Dictation language › Hindi + English — accurate; dictate the same phrase | Live preview still updates; text typed by the accurate model (log `model=hinglish-accurate`); pill shows HI + EN · accurate; Alt+Shift+H toggles English ↔ accurate |
 | D9 | While typing: “delete the last two words”, “replace the word Monday with Tuesday”, “delete the word noon”, “delete the last sentence” | Exactly that text changes; typing continues at the end (`tests/EditingLab`) |
 | D10 | Cursor in a text box; tap Ctrl+Win, speak, click another window, tap Ctrl+Win | Nothing typed anywhere; pill: “You switched windows, so I didn't type it. Press Alt+Shift+Z to paste it.”; Alt+Shift+Z in a text box pastes it; tray › Copy text that wasn't typed has it |
-| D11 | Focus on something that takes no paste (a slider); Ctrl+Win dictation | After about 3 s: “Nothing took the text, so I saved it. Added to Ideas: …”; Alt+Shift+Z still pastes it |
+| D11 | Focus on something that takes no paste (a slider); Ctrl+Win dictation | Pill: “Pasting…”, then after about 3 s: “Nothing took the text, so I saved it. Added to Ideas: …”; Alt+Shift+Z still pastes it |
 | D12 | Nothing takes a paste; press Alt+Shift+Z | “Nothing took the text. Click in a text box and try again.”; nothing filed on the board |
-| D13 | Clipboard holds X; dictate into an app that takes over a second to paste | Text inserted (the app gets up to 3 s); clipboard is X again afterwards |
+| D13 | Clipboard holds X; the app reads the paste 1.5 s after Ctrl+V (much later than the old 350 ms restore) | The app gets the dictated text, not X; the paste counts as taken; clipboard is X again afterwards |
+| D14 | Desktop (or the Voice Assistant window) in front; tap Ctrl+Win, speak, click into an app's text box, tap Ctrl+Win | Nothing typed; pill: “No text box when you started, so I saved it. Added to …”; Alt+Shift+Z pastes it |
 
 `tests/DictationLab/run.ps1` covers D1, D10 (with its Alt+Shift+Z) and D11, plus B15's list window (the lab numbers its
-own checks D1–D5); the rules are also covered by unit tests (`DictationTargetTests`), and the clipboard side of D5, D11
-and D13 by the real-clipboard tests in `tests/VoiceAssistant.App.Tests` (`Category=Clipboard`, CI only).
+own checks D1–D5); the rules are also covered by unit tests (`DictationTargetTests`, including D14). The real-clipboard
+tests in `tests/VoiceAssistant.App.Tests` (`Category=Clipboard`, CI only) cover D5's restore and history exclusion,
+D11's 3 s wait and D13, with a reader thread standing in for the app.
 
 ## Voice typing
 

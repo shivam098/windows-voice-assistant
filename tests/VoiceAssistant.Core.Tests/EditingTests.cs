@@ -199,6 +199,28 @@ public class EditingTests
         Assert.Equal("The review is on Tuesday at noon. Bring snacks.", _box.Text);
     }
 
+    [Theory]
+    [InlineData("The review is on Monday at noon.")]
+    [InlineData("The review is on Monday")]
+    public async Task Replace_that_nothing_takes_changes_nothing_and_leaves_nothing_selected(string typed)
+    {
+        await Say("Start typing.");
+        await Say(typed);
+        _box.Outcome = TypeOutcome.NotTaken;
+        await Say("Replace the word Monday with Tuesday.");
+
+        Assert.Equal(typed, _box.Text);
+        Assert.Equal(0, _box.SelectionLength);
+        Assert.Equal(typed.Length, _box.Caret);
+        Assert.Equal(StatusKind.Warning, _statuses[^1].Kind);
+        Assert.Equal("Nothing took the text, so nothing was replaced.", _statuses[^1].Message);
+
+        // The next phrase goes at the end, not over “Monday”.
+        _box.Outcome = TypeOutcome.Taken;
+        await Say("See you there.");
+        Assert.Equal(typed + " See you there.", _box.Text);
+    }
+
     [Fact]
     public async Task Delete_a_word_in_the_middle()
     {
@@ -315,6 +337,9 @@ public class EditingTests
 
         public FieldCheck Check { get; set; } = FieldCheck.Safe;
 
+        /// <summary>NotTaken: pastes go nowhere (the text stays as it is).</summary>
+        public TypeOutcome Outcome { get; set; } = TypeOutcome.Taken;
+
         public int CtrlBackspaces { get; private set; }
 
         public void Load(string text)
@@ -352,6 +377,11 @@ public class EditingTests
 
         public TypeResult TypeText(string text)
         {
+            if (Outcome == TypeOutcome.NotTaken)
+            {
+                return new TypeResult(TypeOutcome.NotTaken, TimeSpan.FromSeconds(3));
+            }
+
             DeleteSelection();
             Text = Text[..Caret] + text + Text[Caret..];
             Caret += text.Length;

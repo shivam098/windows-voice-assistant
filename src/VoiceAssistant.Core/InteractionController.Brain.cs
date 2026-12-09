@@ -543,7 +543,16 @@ public sealed partial class InteractionController
         }
 
         _segments.Clear();
-        _segments.Push(TypeWithNewLines(text, profile?.NewLineKeys ?? "Shift+Enter").Count);
+        var typed = TypeWithNewLines(text, profile?.NewLineKeys ?? "Shift+Enter");
+        Trace?.Invoke($"brain insert into {LogName(window)}: {Describe(typed.Result)}");
+        if (typed.Result.Outcome == TypeOutcome.NotTaken)
+        {
+            // The box isn't taking text (focus moved, or the app is busy): a following Enter or "send" would act on nothing.
+            Report(StatusKind.Warning, "Nothing took the text.", heard);
+            return StepResult.Stop;
+        }
+
+        _segments.Push(typed.Count);
 
         // Bound like "start typing" (without switching to typing), so "send", "scratch that" and "new line" act on it.
         _target = window;

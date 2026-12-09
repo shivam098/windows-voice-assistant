@@ -11,9 +11,13 @@
       D4  Paste last dictation into the text box afterwards types it
       D3  a list in focus (no text box): saved on the idea board
       D5  a slider in focus (nothing takes a paste): after about 3 s, saved on the idea board
-    The self-test keeps its own idea board in memory; your board.json is still backed up first and restored afterwards.
-    The text is pasted through the clipboard, and your clipboard is put back after each paste. Voice Assistant must not
-    be running. Run it while you're not using the PC: it switches windows and types, and stops at the first failed check.
+    The self-test runs beside the installed Voice Assistant, which can stay open (with anything it holds in memory): it is
+    a separate process that takes no single-instance lock, keeps its own idea board in memory (board.json is never read
+    or written), starts no microphone, speech model, hotkey or keyboard hook, and presses no Ctrl+Win, Alt+Shift+Z or
+    other hotkey (the Ctrl+Win taps and Paste last dictation are calls inside the self-test; the only keys sent are Ctrl+V
+    and the unassigned keys F24 and 0xE8 that let it bring its test windows to the front). The text is pasted through the
+    clipboard, which is put back after each paste. Run it while you're not using the PC: it switches windows and types,
+    and stops at the first failed check.
 .EXAMPLE
     .\tests\DictationLab\run.ps1 -Exe .\src\VoiceAssistant.App\bin\Release\net10.0-windows\win-arm64\VoiceAssistant.exe
 #>
@@ -56,13 +60,8 @@ function Wait-LabWindow([string] $title) {
 
 $here = $PSScriptRoot
 $editingLab = Join-Path (Split-Path $here) 'EditingLab'
-$boardFile = Join-Path $env:APPDATA 'VoiceAssistant\board.json'
-$backup = "$boardFile.dictationlab-backup"
 $hosts = @()
 
-if (Get-Process VoiceAssistant -ErrorAction SilentlyContinue) { throw 'Voice Assistant is running; exit it first (tray › Exit).' }
-if (Test-Path $boardFile) { Copy-Item $boardFile $backup -Force }
-Remove-Item $boardFile -ErrorAction SilentlyContinue
 try {
     # pwsh hides its own console; the test forms themselves are shown normally.
     $hosts = foreach ($hostScript in (Join-Path $editingLab 'edit-host.ps1'), (Join-Path $editingLab 'no-text-host.ps1'), (Join-Path $here 'no-paste-host.ps1')) {
@@ -91,6 +90,4 @@ try {
 }
 finally {
     foreach ($labHost in $hosts) { if ($labHost -and -not $labHost.HasExited) { Stop-Process -Id $labHost.Id } }
-    Remove-Item $boardFile -ErrorAction SilentlyContinue
-    if (Test-Path $backup) { Move-Item $backup $boardFile -Force }
 }

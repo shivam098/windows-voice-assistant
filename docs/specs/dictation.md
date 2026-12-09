@@ -35,8 +35,8 @@ There is no push-to-talk: the keys never have to be held.
 - Recording: red level meter that moves with the microphone level (so it's clear the voice is being captured), the
   live preview below, and the hint “Ctrl+Win to finish · Esc to cancel”.
 - After the second tap: “Transcribing…” with animated dots and a pulsing dot, shown before the preview is stopped and
-  transcription starts. The last preview stays (dimmed) until the text is inserted, an error is shown, or “I didn't
-  hear any speech.”
+  transcription starts, then “Pasting…” while the app is given up to 3 s to take the text. The last preview stays
+  (dimmed) until the text is inserted, an error is shown, or “I didn't hear any speech.”
 ## Live preview
 
 While recording, the pill shows the words as they are recognised:
@@ -114,13 +114,15 @@ leading space when the box already ends in a non-space character.
 
 ### Ctrl+Win dictation: only into the window where it started
 
-- When recording starts, the window in front is remembered. When the text is ready, it is typed only if the **same
-  top-level window** is still in front.
-- **Another window in front:** nothing is typed. The text is kept for **Paste last dictation** and for tray › “Copy
-  text that wasn't typed”, and the pill says “You switched windows, so I didn't type it. Press Alt+Shift+Z to paste it.”
-  (the configured `pasteLastHotkey`; without one, the tray menu item is named).
-- **No app window at the start and still none at the end** (none, the Voice Assistant window, the desktop or the
-  taskbar): the “no text box” rule saves it on the idea board.
+- The window in front when Ctrl+Win is pressed is remembered (read as the keys are pressed, not when recording
+  actually starts). When the text is ready, it is typed only if the **same top-level window** is still in front.
+- **Started in an app window, another window in front at the end:** nothing is typed. The text is kept for **Paste
+  last dictation** and for tray › “Copy text that wasn't typed”, and the pill says “You switched windows, so I didn't
+  type it. Press Alt+Shift+Z to paste it.” (the configured `pasteLastHotkey`; without one, the tray menu item is named).
+- **Started with no app window in front** (none, the Voice Assistant window, the desktop or the taskbar): there was
+  nowhere to type, so the dictation was meant for the idea board. With an app window in front at the end, it is saved
+  on the board anyway (“No text box when you started, so I saved it. Added to …”) and kept for Paste last dictation;
+  with still no app window, the “no text box” rule saves it there. (Without an idea board it is kept, as above.)
 - Dictation that names a list (“add to my ideas, …”) is filed on the board wherever it was started.
 - The remembered window is forgotten when the dictation ends or is cancelled; it never affects voice typing, Paste last
   dictation or a later dictation.
@@ -132,6 +134,8 @@ leading space when the box already ends in a non-space character.
 | Ctrl+Win dictation | Saved on the idea board like dictation with no text box (“Nothing took the text, so I saved it. Added to Ideas: …”), and kept for Paste last dictation. If only some lines went in, all of it is saved (“Only part of the text went in, so I saved all of it.”) |
 | Paste last dictation | “Nothing took the text. Click in a text box and try again.” Never filed on the board |
 | Voice typing | Kept for tray › “Copy text that wasn't typed”; typing stops, as when focus moves to another window |
+| “Replace the word … with …” | Nothing is changed: the selected word is unselected (Right), and the pill says “Nothing took the text, so nothing was replaced.” |
+| An AI brain plan's typing step | The plan stops there (“Nothing took the text.”), so a following Enter or send acts on nothing |
 
 An unknown outcome (synthesised keystrokes, or the clipboard couldn't be used for delayed rendering) is treated as typed.
 

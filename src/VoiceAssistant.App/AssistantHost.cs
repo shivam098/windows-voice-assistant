@@ -30,6 +30,7 @@ internal sealed class AssistantHost : IDisposable
     private readonly UtteranceSegmenter _segmenter;
     private readonly MicrophoneCapture _microphone;
     private readonly AppCatalog _catalog;
+    private readonly IDesktop _desktop;
     private readonly InteractionController _controller;
     private readonly DispatcherTimer _tick;
     private readonly List<float> _capture = [];
@@ -108,8 +109,9 @@ internal sealed class AssistantHost : IDisposable
             Replacements = settings.Replacements,
             Snippets = settings.Snippets,
         });
+        _desktop = desktop ?? new WindowsDesktop();
         _controller = new InteractionController(
-            desktop ?? new WindowsDesktop(),
+            _desktop,
             _catalog,
             new CommandParser(settings.CommandPrefix, settings.RequireCommandPrefixWhileTyping, settings.WakeWords, _memory),
             new ControllerOptions
@@ -214,7 +216,8 @@ internal sealed class AssistantHost : IDisposable
 
     /// <summary>
     /// Raised on the UI thread with a transient activity label (null clears it); Ctrl+Win dictation uses
-    /// <see cref="DictationLabels.Listening"/> then <see cref="DictationLabels.Transcribing"/>.
+    /// <see cref="DictationLabels.Listening"/>, <see cref="DictationLabels.Transcribing"/>, then
+    /// <see cref="DictationLabels.Pasting"/> while the app is given time to take the text.
     /// </summary>
     public event Action<InteractionMode, string?>? Activity;
 
@@ -401,9 +404,12 @@ internal sealed class AssistantHost : IDisposable
 
     /// <summary>
     /// Starts recording for Ctrl+Win dictation (works even while paused). <paramref name="id"/> identifies this
-    /// recording in <see cref="CaptureStopped"/>.
+    /// recording in <see cref="CaptureStopped"/>. Call it as the keys are pressed: the window in front is read at once,
+    /// since the work queue may still be busy transcribing or pasting the previous dictation.
     /// </summary>
-    public void BeginDictationCapture(int id) => Enqueue(() =>
+    public void BeginDictationCapture(int id) => StartCapture(id, _desktop.GetForegroundWindow());
+
+    private void StartCapture(int id, WindowRef? startWindow) => Enqueue(() =>
     {
         if (_capturing)
         {
@@ -448,8 +454,8 @@ internal sealed class AssistantHost : IDisposable
         // Phrases the voice listener finished before the key press (still queued) are dropped, not run mid-recording.
         Interlocked.Increment(ref _generation);
 
-        // The text will be typed only if this window is still in front when it's ready.
-        _controller.BeginDictation();
+        // The text will be typed only if the window that was in front when the keys were pressed is still in front.
+        _controller.BeginDictation(startWindow);
         _capturing = true;
         _captureRecognizer = _recognizer;
         WhisperRecognizer? previewRecognizer = _recognizer;
@@ -572,6 +578,8 @@ internal sealed class AssistantHost : IDisposable
                 parts.Add(TranscriptText.Clean(result.Text));
             }
 
+            // The app now gets up to 3 s to take the paste: say so rather than "Transcribing…".
+            PostActivity(DictationLabels.Pasting);
             _controller.InsertDictation(string.Join(" ", parts.Where(p => p.Length > 0)));
         }
         finally
@@ -604,7 +612,17 @@ internal sealed class AssistantHost : IDisposable
 
     public void PasteLastTranscript() => Enqueue(() =>
     {
-        _controller.RepeatLastTranscript();
+        // The app gets up to 3 s to take the paste (not over a Ctrl+Win recording's own pill).
+        PostVoiceActivity(DictationLabels.Pasting);
+        try
+        {
+            _controller.RepeatLastTranscript();
+        }
+        finally
+        {
+            PostVoiceActivity(null);
+        }
+
         return Task.CompletedTask;
     });
 

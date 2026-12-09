@@ -117,8 +117,9 @@ internal static class SelfTest
                 }
                 else if (line == "dictate-start")
                 {
-                    // As AssistantHost.BeginDictationCapture: the window in front now is where the text may go.
-                    await host.RunOnQueueAsync(() => { host.Controller.BeginDictation(); return Task.CompletedTask; }).ConfigureAwait(false);
+                    // As AssistantHost.BeginDictationCapture: the window in front as the keys are pressed is where the text may go.
+                    var startWindow = new Platform.WindowsDesktop().GetForegroundWindow();
+                    await host.RunOnQueueAsync(() => { host.Controller.BeginDictation(startWindow); return Task.CompletedTask; }).ConfigureAwait(false);
                 }
                 else if (line.StartsWith("dictate-end:", StringComparison.Ordinal))
                 {

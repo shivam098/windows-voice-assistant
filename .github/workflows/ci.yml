@@ -34,9 +34,11 @@ jobs:
           path: ${{ runner.temp }}/idea-board-renders
           if-no-files-found: warn
 
-      # Pasting on the real clipboard (delayed rendering): only on CI, never on a PC someone is using.
+      # Pasting on the real clipboard (delayed rendering): only here, never on a PC someone is using.
       - name: Clipboard paste (real clipboard)
         shell: pwsh
+        env:
+          VOICE_ASSISTANT_CLIPBOARD_TESTS: '1'
         run: |
           $results = Join-Path $env:RUNNER_TEMP 'clipboard-tests'
           dotnet test tests/VoiceAssistant.App.Tests -c Release --filter "Category=Clipboard" --logger "console;verbosity=normal" --logger "trx;LogFileName=clipboard.trx" --results-directory $results

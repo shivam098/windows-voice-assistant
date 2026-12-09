@@ -8,9 +8,10 @@ namespace VoiceAssistant.App.Tests;
 /// <summary>
 /// The paste on the real Windows clipboard (delayed rendering): the text is taken when an app reads it, it is kept out of
 /// Clipboard History and cloud clipboard, the previous clipboard comes back afterwards, and something copied meanwhile is
-/// never overwritten. These change the clipboard of the machine they run on, so they run in CI only
-/// (<c>--filter Category=Clipboard</c>, with <c>CI=true</c>); everywhere else leave them out with
-/// <c>--filter "Category!=Clipboard&amp;Category!=Performance"</c>. On a machine without a usable clipboard they fail.
+/// never overwritten. Every test overwrites the clipboard of the machine it runs on, so they run only in the CI step that
+/// sets <c>VOICE_ASSISTANT_CLIPBOARD_TESTS=1</c> on GitHub Actions (<c>--filter Category=Clipboard</c>); everywhere else
+/// leave them out with <c>--filter "Category!=Clipboard&amp;Category!=Performance"</c>. On a machine without a usable
+/// clipboard they fail.
 /// </summary>
 [Trait("Category", "Clipboard")]
 public class ClipboardPasteTests
@@ -22,9 +23,12 @@ public class ClipboardPasteTests
 
     public ClipboardPasteTests()
     {
-        if (!string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase))
+        // CI=true alone isn't enough: some tools set it on ordinary PCs.
+        if (Environment.GetEnvironmentVariable("VOICE_ASSISTANT_CLIPBOARD_TESTS") != "1"
+            || !string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("These tests use this machine's real clipboard, so they run only in CI (CI=true).");
+            throw new InvalidOperationException(
+                "These tests overwrite this machine's clipboard, so they run only in CI (GITHUB_ACTIONS=true and VOICE_ASSISTANT_CLIPBOARD_TESTS=1, set in .github/workflows/ci.yml).");
         }
     }
 
@@ -72,6 +76,33 @@ public class ClipboardPasteTests
         Assert.Equal(TypeOutcome.Taken, result.Outcome);
         Assert.Equal(Dictated, monitor);
         Assert.Equal(Dictated, app);
+        Assert.Equal(Previous, ReadText());
+    }
+
+    [Fact]
+    public void A_slow_app_reading_1_5_s_after_ctrl_v_gets_the_text_and_the_previous_clipboard_comes_back()
+    {
+        // The old paste restored the clipboard after 350 ms, so an app this slow pasted the previous clipboard instead.
+        SetText(Previous);
+        string? read = null;
+        long readAt = 0;
+        Thread? app = null;
+
+        var result = ClipboardPaste.Paste(Dictated, () => app = Start(() =>
+        {
+            Thread.Sleep(1500);
+            read = ReadText();
+            readAt = Stopwatch.GetTimestamp();
+        }));
+        var returnedAt = Stopwatch.GetTimestamp();
+        Assert.True(app!.Join(5000));
+
+        Assert.Equal(TypeOutcome.Taken, result.Outcome);
+        Assert.InRange(result.Waited.TotalMilliseconds, 1450, ClipboardPaste.TakeTimeoutMs);
+        Assert.Equal(Dictated, read);
+        Assert.True(
+            Stopwatch.GetElapsedTime(readAt, returnedAt) >= TimeSpan.FromMilliseconds(ClipboardPaste.GraceMs - 50),
+            "The previous clipboard came back before the grace was over.");
         Assert.Equal(Previous, ReadText());
     }
 

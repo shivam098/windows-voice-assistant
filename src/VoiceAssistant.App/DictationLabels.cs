@@ -9,6 +9,9 @@ internal static class DictationLabels
     /// <summary>Recording has stopped and the speech is being turned into text.</summary>
     public const string Transcribing = "Transcribing…";
 
+    /// <summary>The text is on the clipboard, waiting (up to 3 s) for the app to take the paste.</summary>
+    public const string Pasting = "Pasting…";
+
     /// <summary>Shown under <see cref="Listening"/>.</summary>
     public const string ListeningHint = "Ctrl+Win to finish · Esc to cancel";
 }

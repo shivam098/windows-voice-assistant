@@ -30,6 +30,9 @@ public class DictationTargetTests
 
     private Task Say(string text) => _controller.HandleTranscriptAsync(text, 0.9f);
 
+    /// <summary>Ctrl+Win pressed: the host reads the window in front at that moment and passes it in.</summary>
+    private void StartDictating() => _controller.BeginDictation(_desktop.Foreground);
+
     [Fact]
     public void Typed_into_names_the_apps_profile()
     {
@@ -87,7 +90,7 @@ public class DictationTargetTests
     [Fact]
     public void Dictation_is_typed_when_its_window_is_still_in_front()
     {
-        _controller.BeginDictation();
+        StartDictating();
         _controller.InsertDictation("Hello there.");
         Assert.Equal(["type:Hello there."], _desktop.Actions);
         Assert.Null(_controller.UntypedText);
@@ -95,9 +98,21 @@ public class DictationTargetTests
     }
 
     [Fact]
+    public void The_start_window_is_the_one_given_when_the_keys_were_pressed()
+    {
+        // Ctrl+Win was pressed in Notepad; by the time the busy queue starts the recording, Chrome is in front.
+        _desktop.Foreground = Chrome;
+        _controller.BeginDictation(Notepad);
+        _desktop.Foreground = Notepad;
+        _controller.InsertDictation("Hello there.");
+        Assert.Equal(["type:Hello there."], _desktop.Actions);
+        Assert.Equal("Typed into Notepad.", Last.Message);
+    }
+
+    [Fact]
     public void Switching_windows_while_dictating_keeps_the_text_for_paste_last()
     {
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Chrome;
         _controller.InsertDictation("The quarterly numbers look fine.");
 
@@ -117,11 +132,11 @@ public class DictationTargetTests
     [Fact]
     public void Kept_dictation_is_added_to_earlier_text_that_was_not_typed()
     {
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Chrome;
         _controller.InsertDictation("First idea.");
         _desktop.Foreground = Notepad;
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Chrome;
         _controller.InsertDictation("Second idea.");
 
@@ -134,22 +149,44 @@ public class DictationTargetTests
     public void Without_a_paste_last_hotkey_the_message_names_the_menu_item()
     {
         _controller = NewController(new ControllerOptions { WakeWordEnabled = false });
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Chrome;
         _controller.InsertDictation("Hello there.");
         Assert.Equal("You switched windows, so I didn't type it. Choose Paste last dictation in the tray menu to paste it.", Last.Message);
     }
 
-    [Fact]
-    public void Starting_with_no_window_and_finishing_in_one_is_a_switch()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Starting_with_no_app_window_saves_to_the_board_even_if_one_is_in_front_at_the_end(bool startOnDesktop)
     {
+        // The 10 Dec 2026 incident: dictating a thought with nowhere to type, meant for the board.
+        _desktop.Foreground = startOnDesktop ? Desktop : null;
+        StartDictating();
+        _desktop.Foreground = Notepad;
+        _controller.InsertDictation("A voice game where kids guess animal sounds.");
+
+        Assert.Empty(_desktop.Actions);
+        var item = Assert.Single(_board.Items);
+        Assert.Equal(BoardList.Ideas, item.List);
+        Assert.Equal(StatusKind.Success, Last.Kind);
+        Assert.StartsWith("No text box when you started, so I saved it. Added to Ideas", Last.Message, StringComparison.Ordinal);
+        Assert.Equal("A voice game where kids guess animal sounds.", _controller.LastTranscript);
+        Assert.Null(_controller.UntypedText);
+        Assert.Contains("board add Ideas (no text box at start)", _trace);
+    }
+
+    [Fact]
+    public void Without_a_board_starting_with_no_app_window_keeps_the_text_for_paste_last()
+    {
+        _controller.Board = null;
         _desktop.Foreground = null;
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Notepad;
         _controller.InsertDictation("Hello there.");
 
         Assert.Empty(_desktop.Actions);
-        Assert.Empty(_board.Items);
+        Assert.Equal("Hello there.", _controller.UntypedText);
         Assert.Equal("Hello there.", _controller.LastTranscript);
         Assert.StartsWith("You switched windows", Last.Message, StringComparison.Ordinal);
     }
@@ -163,7 +200,7 @@ public class DictationTargetTests
     {
         // No window is this app's own window or none at all; the desktop and the taskbar count as no window too.
         _desktop.Foreground = startOnDesktop ? Desktop : null;
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = finishOnTaskbar ? Taskbar : null;
         _desktop.Field = FieldCheck.NotText;
         _controller.InsertDictation("A voice game where kids guess animal sounds.");
@@ -178,7 +215,7 @@ public class DictationTargetTests
     public void Dictation_nothing_takes_is_saved_on_the_board()
     {
         _desktop.Outcome = TypeOutcome.NotTaken;
-        _controller.BeginDictation();
+        StartDictating();
         _controller.InsertDictation("A voice game where kids guess animal sounds.");
 
         Assert.Equal(["type:A voice game where kids guess animal sounds."], _desktop.Actions);
@@ -259,7 +296,7 @@ public class DictationTargetTests
     [Fact]
     public void Dictation_naming_a_list_is_filed_even_after_switching_windows()
     {
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Chrome;
         _controller.InsertDictation("Add to my ideas, a voice game for kids.");
 
@@ -272,7 +309,7 @@ public class DictationTargetTests
     [Fact]
     public void A_cancelled_dictation_forgets_its_window()
     {
-        _controller.BeginDictation();
+        StartDictating();
         _controller.EndDictation();
         _desktop.Foreground = Chrome;
         _controller.InsertDictation("Hello there.");
@@ -288,7 +325,7 @@ public class DictationTargetTests
         _desktop.Actions.Clear();
 
         // Alt+Shift+Z while a dictation records types where the cursor is.
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Chrome;
         _controller.RepeatLastTranscript();
         Assert.Equal(["type:Hello there."], _desktop.Actions);
@@ -303,7 +340,7 @@ public class DictationTargetTests
     [Fact]
     public async Task Voice_typing_is_not_held_to_the_dictation_window()
     {
-        _controller.BeginDictation();
+        StartDictating();
         _desktop.Foreground = Chrome;
         await Say("Start typing.");
         await Say("Hello there.");

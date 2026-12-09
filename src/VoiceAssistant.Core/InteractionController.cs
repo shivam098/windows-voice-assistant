@@ -379,12 +379,13 @@ public sealed partial class InteractionController
     }
 
     /// <summary>
-    /// Ctrl+Win dictation started recording: remembers the window in front, so the text is typed only if that window is
-    /// still in front when it is ready (see <see cref="InsertDictation"/>).
+    /// Ctrl+Win dictation started recording with <paramref name="window"/> in front (read when the keys were pressed, not
+    /// when this runs: the work queue may still be busy). The text is typed only if that window is still in front when it
+    /// is ready (see <see cref="InsertDictation"/>); null means no app window (none, or this app's own).
     /// </summary>
-    public void BeginDictation()
+    public void BeginDictation(WindowRef? window)
     {
-        _dictationWindow = _desktop.GetForegroundWindow();
+        _dictationWindow = window;
         _dictationStarted = true;
     }
 
@@ -397,8 +398,10 @@ public sealed partial class InteractionController
 
     /// <summary>
     /// Ctrl+Win dictation: formats the transcript and types it wherever the cursor is, if the window in front is still the
-    /// one where the dictation started (<see cref="BeginDictation"/>); otherwise it is kept for “paste last dictation”.
-    /// The user's explicit key press is the consent, so only password and administrator windows are refused.
+    /// one where the dictation started (<see cref="BeginDictation"/>). Started in another app window, it is kept for
+    /// “paste last dictation”; started with no app window in front (nowhere to type, as when dictating a thought), it is
+    /// saved on the idea board. The user's explicit key press is the consent, so only password and administrator windows
+    /// are refused.
     /// </summary>
     public void InsertDictation(string transcript)
     {
@@ -424,10 +427,17 @@ public sealed partial class InteractionController
         var window = _desktop.GetForegroundWindow();
         if (started && !StillWhereDictationStarted(startWindow, window))
         {
-            // Another window came to the front while recording: the words were meant for the first one.
+            Trace?.Invoke($"dictation insert into {LogName(startWindow)}: window changed (now {LogName(window)})");
+            if (IsNoAppWindow(startWindow) && Board is not null)
+            {
+                // Started with nowhere to type: the thought was meant for the board, not for whatever came to the front.
+                SaveDictation(formatted, heard, BoardFallback.NoTextBoxAtStart);
+                return;
+            }
+
+            // Started in an app window and another one is in front now: the words were meant for the first one.
             KeepUntyped(formatted);
             LastTranscript = formatted;
-            Trace?.Invoke($"dictation insert into {LogName(startWindow)}: window changed (now {LogName(window)})");
             Report(StatusKind.Warning, $"You switched windows, so I didn't type it. {char.ToUpperInvariant(HowToPasteLater[0])}{HowToPasteLater[1..]}.", heard);
             return;
         }
@@ -452,7 +462,10 @@ public sealed partial class InteractionController
     /// app's own, the desktop or the taskbar), which is the “no text box” case.
     /// </summary>
     private static bool StillWhereDictationStarted(WindowRef? start, WindowRef? now) =>
-        start is null or { IsShell: true } ? now is null or { IsShell: true } : start.SameWindow(now);
+        IsNoAppWindow(start) ? IsNoAppWindow(now) : start!.SameWindow(now);
+
+    /// <summary>No app window: none, this app's own (null), the desktop or the taskbar.</summary>
+    private static bool IsNoAppWindow(WindowRef? window) => window is null or { IsShell: true };
 
     /// <summary>How to paste dictation that was kept: “press Alt+Shift+Z to paste it” (the configured hotkey).</summary>
     private string HowToPasteLater => string.IsNullOrWhiteSpace(_options.PasteLastHotkey)
@@ -705,9 +718,22 @@ public sealed partial class InteractionController
 
         // Select, then delete or type over the selection: the arrow keys move in the app's own units.
         _desktop.PressKeysRepeated("Shift+Left", plan.Delete);
+        var replaced = true;
         if (plan.Insert.Length > 0)
         {
-            _desktop.TypeText(plan.Insert);
+            var typed = _desktop.TypeText(plan.Insert);
+            Trace?.Invoke($"replace insert into {LogName(typing ? _target : _desktop.GetForegroundWindow())}: {Describe(typed)}");
+            if (typed.Outcome == TypeOutcome.NotTaken)
+            {
+                // The words are still selected: Right drops the selection at its end without deleting anything, so the
+                // next phrase isn't typed over them.
+                if (plan.Delete > 0)
+                {
+                    _desktop.PressKeys("Right");
+                }
+
+                replaced = false;
+            }
         }
         else
         {
@@ -720,6 +746,12 @@ public sealed partial class InteractionController
         }
 
         ForgetTypedLengths();
+        if (!replaced)
+        {
+            Report(StatusKind.Warning, "Nothing took the text, so nothing was replaced.", heard);
+            return false;
+        }
+
         var rest = plan.TextAfterEdit;
         _typedTail = Tail(rest);
         _boxHadText = rest.Length > 0;
@@ -764,6 +796,7 @@ public sealed partial class InteractionController
     {
         None,
         NoTextBox,
+        NoTextBoxAtStart,
         NotTaken,
         PartlyTaken,
     }
@@ -785,6 +818,7 @@ public sealed partial class InteractionController
                 var (why, lead) = fallback switch
                 {
                     BoardFallback.NoTextBox => (" (no text box)", "No text box, so I saved it. "),
+                    BoardFallback.NoTextBoxAtStart => (" (no text box at start)", "No text box when you started, so I saved it. "),
                     BoardFallback.NotTaken => (" (not taken)", "Nothing took the text, so I saved it. "),
                     BoardFallback.PartlyTaken => (" (partly taken)", "Only part of the text went in, so I saved all of it. "),
                     _ => (string.Empty, string.Empty),

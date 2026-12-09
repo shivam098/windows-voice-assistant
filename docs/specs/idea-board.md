@@ -106,9 +106,10 @@ cells, web apps) is never diverted (if such an app doesn't take the paste, the r
   link, a menu, a tab, a checkbox. Anything else, including a focus that can't be checked, still gets the text.
 
 Ctrl+Win dictation is typed only into the window where it started ([dictation.md](dictation.md#ctrlwin-dictation-only-into-the-window-where-it-started)).
-If another window is in front when it ends, it isn't saved on the board: it's kept for “Paste last dictation” and the
-pill says so. Starting and ending with no app window in front (none, the Voice Assistant window, the desktop or the
-taskbar) counts as nowhere to type.
+Dictation started with no app window in front (none, the Voice Assistant window, the desktop or the taskbar) is saved on
+the board even if an app window is in front when it ends: “No text box when you started, so I saved it. Added to …”.
+Dictation started in an app window, with another window in front when it ends, isn't saved on the board: it's kept for
+“Paste last dictation” and the pill says so.
 
 Which list it goes to (only clear tasks become to-dos or reminders; everything else is kept word for word as an idea):
 

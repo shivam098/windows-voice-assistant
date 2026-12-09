@@ -62,7 +62,7 @@ Dictation is cleaned up automatically:
 - **Personal dictionary**: `replacements` fixes words and names you use (“git hub” → “GitHub”, “shivum” → “Shivam”).
 - **Snippets**: say a trigger (or “insert *trigger*”) to type saved text, e.g. a signature.
 - Text is **pasted** (reliable in every app). It is kept out of Clipboard History and cloud clipboard, and your previous clipboard is restored (never over something you copied meanwhile). The app gets up to 3 seconds to take the paste, and the pill says where it went: “Typed into Google Chrome.”
-- The text goes only to the **window you started in**. Switch to another window while speaking and nothing is typed: the pill says so and `Alt`+`Shift`+`Z` pastes it where you are. If nothing takes the paste (no text box in focus), it's saved on the [idea board](#4-idea-board--ideas-brainstorm-to-do-reminders) instead of lost.
+- The text goes only to the **window you started in**. Switch to another window while speaking and nothing is typed: the pill says so and `Alt`+`Shift`+`Z` pastes it where you are. If you started with no app window in front (the desktop, say), or nothing takes the paste (no text box in focus), it's saved on the [idea board](#4-idea-board--ideas-brainstorm-to-do-reminders) instead of lost.
 
 ### Hindi + English (Hinglish)
 
@@ -275,7 +275,7 @@ dotnet run --project tools/SpeechBench -c Release -r win-arm64 -- --mix noise.wa
 # Voice navigation acceptance test (opens its own Chrome window of test pages)
 .\tests\NavigationLab\run.ps1 -Exe src\VoiceAssistant.App\bin\Release\net10.0-windows\win-arm64\VoiceAssistant.exe
 
-# Where Ctrl+Win dictation goes (opens its own test windows; exit Voice Assistant first)
+# Where Ctrl+Win dictation goes (opens its own test windows; runs beside the installed app and never touches board.json)
 .\tests\DictationLab\run.ps1 -Exe src\VoiceAssistant.App\bin\Release\net10.0-windows\win-arm64\VoiceAssistant.exe
 ```
 
