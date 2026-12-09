@@ -341,7 +341,11 @@ public class WakeWordAndActionTests
 
         public bool? FocusedTextEndsWithNonWhitespace() => TrailingNonWhitespace;
 
-        public void TypeText(string text) => Actions.Add($"type:{text}");
+        public TypeResult TypeText(string text)
+        {
+            Actions.Add($"type:{text}");
+            return new TypeResult(TypeOutcome.Taken);
+        }
 
         public void PressKeys(string chord) => Actions.Add($"keys:{chord}");
 

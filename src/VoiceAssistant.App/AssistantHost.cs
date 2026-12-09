@@ -118,6 +118,7 @@ internal sealed class AssistantHost : IDisposable
                 MinCommandConfidence = settings.MinCommandConfidence,
                 WakeWordEnabled = settings.WakeWordEnabled,
                 AwakeTimeout = TimeSpan.FromSeconds(Math.Max(2, settings.AwakeSeconds)),
+                PasteLastHotkey = settings.PasteLastHotkey,
             },
             _formatter,
             _memory);
@@ -184,6 +185,7 @@ internal sealed class AssistantHost : IDisposable
                 _dictationBusy = false;
                 if (wasCapturing)
                 {
+                    _controller.EndDictation();
                     ReportCaptureStopped(_captureId);
                 }
 
@@ -445,6 +447,9 @@ internal sealed class AssistantHost : IDisposable
 
         // Phrases the voice listener finished before the key press (still queued) are dropped, not run mid-recording.
         Interlocked.Increment(ref _generation);
+
+        // The text will be typed only if this window is still in front when it's ready.
+        _controller.BeginDictation();
         _capturing = true;
         _captureRecognizer = _recognizer;
         WhisperRecognizer? previewRecognizer = _recognizer;
@@ -571,6 +576,8 @@ internal sealed class AssistantHost : IDisposable
         }
         finally
         {
+            // Cancelled, silent or failed: the window it started in no longer matters.
+            _controller.EndDictation();
             _dictationBusy = false;
             PostActivity(null);
 
@@ -728,7 +735,10 @@ internal sealed class AssistantHost : IDisposable
         }
     }
 
-    /// <summary>Copies dictated text that couldn't be typed (focus moved) to the clipboard, then forgets it.</summary>
+    /// <summary>
+    /// Copies dictated text that couldn't be typed (focus moved, the window changed, nothing took it) to the clipboard,
+    /// then forgets it.
+    /// </summary>
     public void CopyUntypedText() => Enqueue(() =>
     {
         var text = _controller.UntypedText;

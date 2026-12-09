@@ -205,7 +205,11 @@ public class BoardVoiceTests
 
         public bool? FocusedTextEndsWithNonWhitespace() => false;
 
-        public void TypeText(string text) => Typed.Add(text);
+        public TypeResult TypeText(string text)
+        {
+            Typed.Add(text);
+            return new TypeResult(TypeOutcome.Taken);
+        }
 
         public void PressKeys(string chord)
         {

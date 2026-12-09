@@ -3,7 +3,29 @@ namespace VoiceAssistant.Core;
 /// <summary>A top-level window identity. Handle values can be reused by Windows, so the process ID is also compared.</summary>
 public sealed record WindowRef(nint Handle, int ProcessId, string ProcessName, string Title)
 {
+    /// <summary>The desktop or the taskbar: like no app window at all, nothing there takes text except renaming an icon.</summary>
+    public bool IsShell { get; init; }
+
     public bool SameWindow(WindowRef? other) => other is not null && other.Handle == Handle && other.ProcessId == ProcessId;
+}
+
+/// <summary>What became of typed text (see <see cref="IDesktop.TypeText"/>).</summary>
+public enum TypeOutcome
+{
+    /// <summary>The app read the pasted text.</summary>
+    Taken,
+
+    /// <summary>Nothing read the pasted text in time, so it went nowhere.</summary>
+    NotTaken,
+
+    /// <summary>Can't tell: typed as keystrokes, or pasted without tracking because the clipboard couldn't be used that way.</summary>
+    Unknown,
+}
+
+/// <param name="Waited">How long the app took to read the text (<see cref="TypeOutcome.Taken"/>), or how long it was given (<see cref="TypeOutcome.NotTaken"/>).</param>
+public readonly record struct TypeResult(TypeOutcome Outcome, TimeSpan Waited = default)
+{
+    public static TypeResult Unknown => new(TypeOutcome.Unknown);
 }
 
 public sealed record DesktopResult(bool Success, string Message, WindowRef? Window = null)
@@ -72,7 +94,18 @@ public interface IDesktop
     /// <summary>True if the focused text field already ends in a non-space character (so dictation needs a leading space); null if unknown.</summary>
     bool? FocusedTextEndsWithNonWhitespace();
 
-    void TypeText(string text);
+    /// <summary>
+    /// Types the text at the cursor and says whether the app took it. Pasting can tell: <see cref="TypeOutcome.Taken"/>
+    /// once the app reads the text, <see cref="TypeOutcome.NotTaken"/> if nothing reads it in time. Keystrokes can't
+    /// (<see cref="TypeOutcome.Unknown"/>).
+    /// </summary>
+    TypeResult TypeText(string text);
+
+    /// <summary>
+    /// The app's own name for messages (“Google Chrome”, from the program file), or null if unknown. Never the window
+    /// title: titles hold document names and email subjects.
+    /// </summary>
+    string? GetAppName(WindowRef window) => null;
 
     void PressKeys(string chord);
 

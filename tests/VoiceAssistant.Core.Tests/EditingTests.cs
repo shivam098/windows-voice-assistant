@@ -350,11 +350,12 @@ public class EditingTests
             : CaretKnown ? new CaretText(Text[..Caret], true, SelectionLength > 0, Editable)
             : new CaretText(Text, false, false, Editable);
 
-        public void TypeText(string text)
+        public TypeResult TypeText(string text)
         {
             DeleteSelection();
             Text = Text[..Caret] + text + Text[Caret..];
             Caret += text.Length;
+            return new TypeResult(TypeOutcome.Taken);
         }
 
         public void PressKeys(string chord)

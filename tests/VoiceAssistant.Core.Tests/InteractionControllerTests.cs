@@ -417,7 +417,11 @@ public class InteractionControllerTests
             return Task.FromResult(new TextTargetResult(SearchBoxFound, SearchBoxFound ? string.Empty : "no search box"));
         }
 
-        public void TypeText(string text) => Actions.Add($"type:{text}");
+        public TypeResult TypeText(string text)
+        {
+            Actions.Add($"type:{text}");
+            return new TypeResult(TypeOutcome.Taken);
+        }
 
         public void PressKeys(string chord) => Actions.Add($"keys:{chord}");
 

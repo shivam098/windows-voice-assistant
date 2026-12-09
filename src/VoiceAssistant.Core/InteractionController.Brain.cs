@@ -543,7 +543,7 @@ public sealed partial class InteractionController
         }
 
         _segments.Clear();
-        _segments.Push(TypeWithNewLines(text, profile?.NewLineKeys ?? "Shift+Enter"));
+        _segments.Push(TypeWithNewLines(text, profile?.NewLineKeys ?? "Shift+Enter").Count);
 
         // Bound like "start typing" (without switching to typing), so "send", "scratch that" and "new line" act on it.
         _target = window;

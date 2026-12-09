@@ -23,7 +23,7 @@ jobs:
       - name: Idea board tests
         run: dotnet test tests/VoiceAssistant.Board.Tests -c Release
       - name: Idea board page renders (offscreen)
-        run: dotnet test tests/VoiceAssistant.App.Tests -c Release --filter "Category!=Performance"
+        run: dotnet test tests/VoiceAssistant.App.Tests -c Release --filter "Category!=Performance&Category!=Clipboard"
         env:
           IDEA_BOARD_RENDERS: ${{ runner.temp }}/idea-board-renders
       - name: Upload the page renders
@@ -33,6 +33,17 @@ jobs:
           name: idea-board-renders
           path: ${{ runner.temp }}/idea-board-renders
           if-no-files-found: warn
+
+      # Pasting on the real clipboard (delayed rendering): only on CI, never on a PC someone is using.
+      - name: Clipboard paste (real clipboard)
+        shell: pwsh
+        run: |
+          $results = Join-Path $env:RUNNER_TEMP 'clipboard-tests'
+          dotnet test tests/VoiceAssistant.App.Tests -c Release --filter "Category=Clipboard" --logger "console;verbosity=normal" --logger "trx;LogFileName=clipboard.trx" --results-directory $results
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $counters = ([xml](Get-Content (Join-Path $results 'clipboard.trx') -Raw)).TestRun.ResultSummary.Counters
+          Write-Host "Clipboard tests: $($counters.executed) ran, $($counters.passed) passed"
+          if ([int]$counters.executed -eq 0 -or [int]$counters.passed -ne [int]$counters.executed) { throw 'The clipboard tests did not all run and pass.' }
 
       - name: Build app (x64)
         run: dotnet build src/VoiceAssistant.App -c Release -r win-x64
