@@ -30,10 +30,11 @@ To uninstall: `.\scripts\uninstall.ps1` (add `-RemoveData` to also delete models
 ### Dictate anywhere
 
 1. Click into any text box (email, chat, document, browser).
-2. **Tap `Ctrl` + `Win`** (press and let go) and speak; there's no need to hold the keys. The overlay at the bottom of the screen shows a moving voice-level meter, your words as you speak, and “Ctrl+Win to finish · Esc to cancel”. **Tap `Ctrl` + `Win` again**: the overlay shows “Transcribing…” and the text appears at the cursor. `Ctrl` + `Win` + `Space` works the same way; a recording stops by itself after 10 minutes and the text is typed (`maxDictationSeconds`).
+2. **Tap `Ctrl` + `Win`** (press and let go) and speak; there's no need to hold the keys. The overlay at the bottom of the screen shows a moving voice-level meter, your words as you speak, and “Ctrl+Win to finish · Esc to cancel”. **Tap `Ctrl` + `Win` again**: the overlay shows “Transcribing…”, the text appears at the cursor, and the overlay (and the Home page's *Recent activity*) says where it went: “Typed into Google Chrome.” `Ctrl` + `Win` + `Space` works the same way; a recording stops by itself after 10 minutes and the text is typed (`maxDictationSeconds`).
 3. For longer dictation press **`Ctrl` + `Win` + `Space`**, talk, and press it again to insert.
 4. `Esc` cancels; `Alt` + `Shift` + `Z` pastes the last dictation again.
-5. **Hindi + English:** press `Alt` + `Shift` + `H` (or tray › *Dictation language*) to dictate in Hindi, English, or a mix; Hindi is typed in Roman letters. The pill shows **HI + EN** while it's on. The first time, it downloads its model (~80 MB). Press again for English, which is more accurate for English-only text. Voice commands stay in English. If Hindi words come out wrong too often, choose tray › *Dictation language* › *Hindi + English — accurate*: fewer mistakes, but a few seconds per phrase (one-time 830 MB download). Add words you use often (names, jargon) to `dictationVocabulary` in the settings file so the accurate model spells them right. For long passages, tap Ctrl+Win, speak the whole thing and tap it again: one recording gets better punctuation than many short voice-typing phrases.
+5. The text goes only to the window you started in. If you switch to another window while speaking, nothing is typed: the overlay says so, and `Alt` + `Shift` + `Z` pastes it where you are now. With no text box in focus, or if nothing takes the text (no app reads the paste within 3 seconds), it's saved on the **Idea board** instead.
+6. **Hindi + English:** press `Alt` + `Shift` + `H` (or tray › *Dictation language*) to dictate in Hindi, English, or a mix; Hindi is typed in Roman letters. The pill shows **HI + EN** while it's on. The first time, it downloads its model (~80 MB). Press again for English, which is more accurate for English-only text. Voice commands stay in English. If Hindi words come out wrong too often, choose tray › *Dictation language* › *Hindi + English — accurate*: fewer mistakes, but a few seconds per phrase (one-time 830 MB download). Add words you use often (names, jargon) to `dictationVocabulary` in the settings file so the accurate model spells them right. For long passages, tap Ctrl+Win, speak the whole thing and tap it again: one recording gets better punctuation than many short voice-typing phrases.
 
 Say punctuation (“comma”, “question mark”, “new line”); “um/uh” are removed automatically.
 
@@ -109,13 +110,14 @@ Not supported: 32-bit Windows.
 1. Build and test:
    ```powershell
    dotnet test tests/VoiceAssistant.Core.Tests
+   dotnet test tests/VoiceAssistant.App.Tests --filter "Category!=Clipboard&Category!=Performance"   # Clipboard: real-clipboard tests, CI only
    dotnet build src/VoiceAssistant.App -r win-arm64     # or win-x64
    ```
 2. Check real desktop flows without a microphone (writes only PASS/FAIL and fingerprints, never your text):
    ```powershell
    src\VoiceAssistant.App\bin\Debug\net10.0-windows\win-arm64\VoiceAssistant.exe --self-test script.txt out.txt
    ```
-   Script lines: `listen`, `say: <phrase>`, `ptt: <phrase>`, `wait <ms>`, `fg`, `read`, `expect: <text>`, `clipboard`.
+   Script lines: `listen`, `say: <phrase>`, `ptt: <phrase>`, `dictate-start`, `dictate-end: <phrase>`, `pastelast`, `front: <test window title>`, `wait <ms>`, `fg`, `read`, `expect: <text>`, `expectstatus: <text>`, `clipboard` (all of them in `src/VoiceAssistant.App/SelfTest.cs`). Ready-made labs, to run while you're not using the PC: `tests/EditingLab`, `tests/DictationLab` (where Ctrl+Win dictation goes), `tests/NavigationLab`, `tests/AppLab`.
 3. Check speech recognition:
    ```powershell
    dotnet run --project tools/SpeechBench -c Release -r win-arm64 -- --pipeline        # scripted clips
@@ -155,6 +157,8 @@ Not supported: 32-bit Windows.
 | “Not a command I know” | Rephrase; it learns the first phrase. Check the window's *What you can say* page |
 | Nothing happens when speaking | Is the pill grey (paused)? Press `Ctrl` + `Alt` + `Space`. Check microphone privacy settings |
 | Text appears in the wrong place | Click into the text box, then say “start typing” (or use `Ctrl` + `Win`) |
+| “You switched windows, so I didn't type it.” | Ctrl+Win dictation types only into the window you started in. Click where it should go and press `Alt` + `Shift` + `Z` |
+| “Nothing took the text, so I saved it.” | No app read the paste within 3 seconds (the focus wasn't on a text box, or the app was busy). It's on the Idea board, and `Alt` + `Shift` + `Z` pastes it once you click into a text box |
 | Won't type into an app | Apps running as administrator and password fields are refused by design |
 | First run stuck downloading | Needs internet once; restart the app to retry, or use the `-IncludeModels` zip |
 | Slow on an older PC | Install the faster model: `.\scripts\install.ps1 -Model ggml-base.en-q8_0.bin` |

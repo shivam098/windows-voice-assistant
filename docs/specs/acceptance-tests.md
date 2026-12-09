@@ -25,11 +25,19 @@ navigation scenarios run with `tests/NavigationLab/run.ps1`.
 | D4 | Tap Ctrl+Win, speak, press Esc | Cancelled; nothing inserted |
 | D4b | Hold Ctrl+Win for 3 s while speaking, release, keep speaking, tap Ctrl+Win | Releasing does not stop the recording; everything said is inserted after the tap |
 | D4c | Tap Ctrl+Win+Space, speak, tap Ctrl+Win+Space | Same as Ctrl+Win; no space typed |
-| D5 | Clipboard holds X; dictate with Ctrl+Win | Text inserted; clipboard is X again; item not in clipboard history |
+| D5 | Clipboard holds X; dictate with Ctrl+Win | Text inserted; pill says “Typed into …” (the app's name, never the window title); clipboard is X again; item not in clipboard history |
 | D6 | Switch on Hindi + English; dictate “kal ki meeting reschedule kar do” | Roman-script Hinglish inserted; pill shows HI + EN |
 | D7 | Password field focused; dictate | Refused with a message; nothing typed |
 | D8 | Tray › Dictation language › Hindi + English — accurate; dictate the same phrase | Live preview still updates; text typed by the accurate model (log `model=hinglish-accurate`); pill shows HI + EN · accurate; Alt+Shift+H toggles English ↔ accurate |
 | D9 | While typing: “delete the last two words”, “replace the word Monday with Tuesday”, “delete the word noon”, “delete the last sentence” | Exactly that text changes; typing continues at the end (`tests/EditingLab`) |
+| D10 | Cursor in a text box; tap Ctrl+Win, speak, click another window, tap Ctrl+Win | Nothing typed anywhere; pill: “You switched windows, so I didn't type it. Press Alt+Shift+Z to paste it.”; Alt+Shift+Z in a text box pastes it; tray › Copy text that wasn't typed has it |
+| D11 | Focus on something that takes no paste (a slider); Ctrl+Win dictation | After about 3 s: “Nothing took the text, so I saved it. Added to Ideas: …”; Alt+Shift+Z still pastes it |
+| D12 | Nothing takes a paste; press Alt+Shift+Z | “Nothing took the text. Click in a text box and try again.”; nothing filed on the board |
+| D13 | Clipboard holds X; dictate into an app that takes over a second to paste | Text inserted (the app gets up to 3 s); clipboard is X again afterwards |
+
+`tests/DictationLab/run.ps1` covers D1, D10 (with its Alt+Shift+Z) and D11, plus B15's list window (the lab numbers its
+own checks D1–D5); the rules are also covered by unit tests (`DictationTargetTests`), and the clipboard side of D5, D11
+and D13 by the real-clipboard tests in `tests/VoiceAssistant.App.Tests` (`Category=Clipboard`, CI only).
 
 ## Voice typing
 
@@ -40,6 +48,7 @@ navigation scenarios run with `tests/NavigationLab/run.ps1`.
 | T3 | While typing: “scratch that” | Last phrase removed |
 | T4 | While typing, click another window, keep talking | Nothing typed there; pill says focus moved; tray offers the text |
 | T5 | “Hey Jarvis, open Chrome”; “go to the search box”; “weather in Bangalore”; “search” | Search results for the query |
+| T6 | While typing, each phrase | Pill says “Typed into …” with the app's name; if nothing takes a phrase, typing stops and the tray offers the text |
 
 ## Navigation (tests/NavigationLab: videos.html, lab.html, mail.html in a new browser window, in that order)
 
