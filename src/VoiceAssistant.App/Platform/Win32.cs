@@ -135,6 +135,9 @@ internal static partial class Win32
     [LibraryImport("user32.dll")]
     public static partial nint GetWindow(nint hWnd, uint cmd);
 
+    [LibraryImport("user32.dll", EntryPoint = "FindWindowExW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial nint FindWindowEx(nint parent, nint childAfter, string? className, string? windowName);
+
     [LibraryImport("user32.dll")]
     public static partial uint GetWindowThreadProcessId(nint hWnd, out uint processId);
 

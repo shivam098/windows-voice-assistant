@@ -92,13 +92,24 @@ pops up.
 When Ctrl+Win dictation ends and there's **no text box** to type into, the dictation is saved on the board instead of being
 lost. The pill says “No text box, so I saved it. Added to …”.
 
+The same happens when the text is pasted but **nothing takes it**: no app read the paste within 3 seconds (a focused
+control that ignores Ctrl+V, an app that's hung). The pill says “Nothing took the text, so I saved it. Added to …”
+(“Only part of the text went in, so I saved all of it.” when some lines went in first). The dictation is also kept for
+“Paste last dictation”.
+
 “No text box” is deliberately narrow, so dictation into apps with unusual text boxes (terminals, editors, spreadsheet
-cells, web apps) is never diverted:
+cells, web apps) is never diverted (if such an app doesn't take the paste, the rule above still keeps the text):
 
 - no app window is in front, or the Voice Assistant window itself is;
 - the desktop or the taskbar is in front, unless you're typing in it (renaming an icon is still typed);
 - focus is on something that positively doesn't take text: a list or list item (files, chats), a tree, a button, a
   link, a menu, a tab, a checkbox. Anything else, including a focus that can't be checked, still gets the text.
+
+Ctrl+Win dictation is typed only into the window where it started ([dictation.md](dictation.md#ctrlwin-dictation-only-into-the-window-where-it-started)).
+Dictation started with no app window in front (none, the Voice Assistant window, the desktop or the taskbar) is saved on
+the board even if an app window is in front when it ends: “No text box when you started, so I saved it. Added to …”.
+Dictation started in an app window, with another window in front when it ends, isn't saved on the board: it's kept for
+“Paste last dictation” and the pill says so.
 
 Which list it goes to (only clear tasks become to-dos or reminders; everything else is kept word for word as an idea):
 

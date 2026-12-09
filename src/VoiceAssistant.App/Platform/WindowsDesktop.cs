@@ -8,6 +8,7 @@ internal sealed partial class WindowsDesktop : IDesktop
 {
     private static readonly TimeSpan UiaTimeout = TimeSpan.FromSeconds(4);
     private readonly int _ownProcessId = Environment.ProcessId;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _appNames = new(StringComparer.OrdinalIgnoreCase);
 
     public WindowRef? GetForegroundWindow()
     {
@@ -29,7 +30,43 @@ internal sealed partial class WindowsDesktop : IDesktop
             return null;
         }
 
-        return new WindowRef(hwnd, (int)pid, ProcessName((int)pid), Win32.GetWindowTitle(hwnd));
+        return new WindowRef(hwnd, (int)pid, ProcessName((int)pid), Win32.GetWindowTitle(hwnd)) { IsShell = IsShellWindow(hwnd) };
+    }
+
+    /// <summary>The desktop or the taskbar, both Explorer's: nothing there takes text except renaming an icon.</summary>
+    private static bool IsShellWindow(nint topLevel) =>
+        Win32.GetClassName(topLevel) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+
+    /// <summary>
+    /// The program's own name (its file description, e.g. “Google Chrome”), never the window title. For a Store app, whose
+    /// window belongs to the Application Frame Host, the app inside the frame.
+    /// </summary>
+    public string? GetAppName(WindowRef window)
+    {
+        var processId = window.ProcessId;
+        if (string.Equals(window.ProcessName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
+            && Win32.FindWindowEx(window.Handle, 0, "Windows.UI.Core.CoreWindow", null) is var content and not 0)
+        {
+            Win32.GetWindowThreadProcessId(content, out var appProcessId);
+            processId = appProcessId == 0 ? processId : (int)appProcessId;
+        }
+
+        var path = Win32.ProcessImagePath(processId);
+        return path is null ? null : _appNames.GetOrAdd(path, ReadAppName);
+    }
+
+    private static string? ReadAppName(string path)
+    {
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(path);
+            var name = (string.IsNullOrWhiteSpace(info.FileDescription) ? info.ProductName : info.FileDescription)?.Trim();
+            return string.IsNullOrEmpty(name) || name.Length > 40 ? null : name;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     public async Task<DesktopResult> OpenOrActivateAsync(AppEntry app, bool newWindow, CancellationToken cancellationToken)
@@ -166,7 +203,7 @@ internal sealed partial class WindowsDesktop : IDesktop
         // The desktop and the taskbar belong to Explorer; nothing there takes text except renaming an icon.
         var hwnd = Win32.GetForegroundWindow();
         var top = hwnd == 0 ? 0 : Win32.GetAncestor(hwnd, Win32.GA_ROOT);
-        var shell = top != 0 && Win32.GetClassName(top) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+        var shell = top != 0 && IsShellWindow(top);
 
         if (GetForegroundWindow() is { } foreground && Win32.IsProcessElevated(foreground.ProcessId) == true)
         {
@@ -220,21 +257,23 @@ internal sealed partial class WindowsDesktop : IDesktop
         }
     }
 
-    /// <summary>"Paste" (reliable in every editor, Wispr-style) or "Type" (synthesized keystrokes).</summary>
+    /// <summary>
+    /// "Paste" (reliable in every editor, Wispr-style, and tells whether the app took the text) or "Type" (synthesized
+    /// keystrokes).
+    /// </summary>
     public static string InsertMethod { get; set; } = "Paste";
 
-    public void TypeText(string text)
+    public TypeResult TypeText(string text)
     {
         text = text.Replace("\r\n", " ").Replace('\n', ' ');
         KeyboardInput.WaitForModifiersReleased();
         if (string.Equals(InsertMethod, "Paste", StringComparison.OrdinalIgnoreCase))
         {
-            ClipboardPaste.Paste(text);
+            return ClipboardPaste.Paste(text);
         }
-        else
-        {
-            KeyboardInput.TypeUnicode(text);
-        }
+
+        KeyboardInput.TypeUnicode(text);
+        return TypeResult.Unknown;
     }
 
     public void PressKeys(string chord)

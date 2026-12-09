@@ -61,7 +61,8 @@ Dictation is cleaned up automatically:
 - **Inline correction**: “…call John, scratch that, email Sarah” keeps only what follows “scratch that” (it drops the phrase just before it).
 - **Personal dictionary**: `replacements` fixes words and names you use (“git hub” → “GitHub”, “shivum” → “Shivam”).
 - **Snippets**: say a trigger (or “insert *trigger*”) to type saved text, e.g. a signature.
-- Text is **pasted** (reliable in every app). It is kept out of Clipboard History and cloud clipboard, and your previous clipboard is restored.
+- Text is **pasted** (reliable in every app). It is kept out of Clipboard History and cloud clipboard, and your previous clipboard is restored (never over something you copied meanwhile). The app gets up to 3 seconds to take the paste, and the pill says where it went: “Typed into Google Chrome.”
+- The text goes only to the **window you started in**. Switch to another window while speaking and nothing is typed: the pill says so and `Alt`+`Shift`+`Z` pastes it where you are. If you started with no app window in front (the desktop, say), or nothing takes the paste (no text box in focus), it's saved on the [idea board](#4-idea-board--ideas-brainstorm-to-do-reminders) instead of lost.
 
 ### Hindi + English (Hinglish)
 
@@ -161,7 +162,7 @@ Say it and it's filed as a sticky note in the app window (**Idea board** page), 
 | “Hey Jarvis, mark renew passport as done” / “…tick off renew passport” | Ticks it off |
 
 - Requests that **name a list** (“add … to my to-do list”) work with Ctrl+Win dictation; looser ones (“remind me…”, “note down…”) need “Hey Jarvis”, so dictating “please remind me to send the slides” to a colleague still types it.
-- **Nowhere to type?** If you dictate with `Ctrl`+`Win` with no text box in focus (desktop, taskbar, a file or chat list, a button), what you say is saved on the board instead of lost: a task with a future time (“call the bank tomorrow at 11”) becomes a reminder, a task (“I have to …”, “buy milk”) a to-do, anything else an idea.
+- **Nowhere to type?** If you dictate with `Ctrl`+`Win` with no text box in focus (desktop, taskbar, a file or chat list, a button), or nothing takes the text, what you say is saved on the board instead of lost: a task with a future time (“call the bank tomorrow at 11”) becomes a reminder, a task (“I have to …”, “buy milk”) a to-do, anything else an idea.
 - Reminder times: “in 10 minutes”, “at 5:30 pm”, “tonight”, “tomorrow morning”, “on Friday at 10 am”, “next Monday”. When one is due, a card appears in the bottom-right corner (without taking keyboard focus) with **Done**, **Snooze 10 min** and **Open board**. Reminders that came due while the app was closed appear when it starts.
 - In the window: type a note in a list's box and press Enter; click a note to read and edit all of it in the side panel (and change a reminder's time by typing “tomorrow 5 pm”); tick it when done; drag it to reorder it or onto another list; `Ctrl`+`F` searches every list; Delete can be undone. Long notes are cut to a few lines on the board, lists with notes get the room, and overdue reminders are grouped and marked in red.
 - Notes are saved in `%APPDATA%\VoiceAssistant\board.json`, on this PC only.
@@ -190,7 +191,7 @@ Full behaviour: [docs/specs/voice-commands.md](docs/specs/voice-commands.md#anyt
 
 ## Safety and privacy
 
-- **Bound to one window.** Voice dictation goes only to the window where you said “start typing”. If focus moves, nothing is typed or sent; the text is kept in memory (tray → *Copy text that wasn't typed*).
+- **Bound to one window.** Voice dictation goes only to the window where you said “start typing”, and `Ctrl`+`Win` dictation only to the window that was in front when you started it. If focus moves, nothing is typed or sent; the text is kept in memory (tray → *Copy text that wasn't typed*, and `Alt`+`Shift`+`Z` for `Ctrl`+`Win` dictation).
 - **Refuses** password fields and windows running as administrator. Voice dictation also refuses fields it can't verify; Ctrl+Win dictation (an explicit key press) allows them.
 - **Whole-utterance commands only**: a sentence containing “send” never sends. Low-confidence commands are ignored.
 - **Clicks are checked**: destructive buttons (delete, clear, merge, sign out, pay…) need a spoken “yes”, and nothing is clicked if another window came to the front.
@@ -211,7 +212,7 @@ Most settings are on the window's **Settings** page (*Save and restart* applies 
 | `pushToTalk` | `true` | `Ctrl+Win` dictation keys: tap to start, tap again to finish (name kept for older settings files) |
 | `livePreview` | `true` | Show words in the overlay while `Ctrl+Win` dictation records (re-transcribes every ~0.6 s; uses extra CPU while recording) |
 | `maxDictationSeconds` | `600` | A `Ctrl+Win` recording still going after this long is finished and inserted by itself; `0` = no limit |
-| `pasteLastHotkey` | `Alt+Shift+Z` | |
+| `pasteLastHotkey` | `Alt+Shift+Z` | Paste the last dictation again (named on the pill when a dictation is kept for later) |
 | `dictationLanguageHotkey` | `Alt+Shift+H` | Switch dictation between English and Hindi + English |
 | `hinglishModelFile` | `ggml-hinglish-swift-q8_0.bin` | Hindi + English dictation model (downloaded on first use) |
 | `hinglishAccurateModelFile` | `ggml-hinglish-apex-q8_0.bin` | Model for *Hindi + English — accurate* (downloaded when first chosen) |
@@ -251,8 +252,9 @@ Microphone ─┬─ (Ctrl+Win held) ─────────────► 
 | `src/VoiceAssistant.App` | App window (Home, Idea board, Settings, Help), tray, reminder pop-ups, overlay, microphone, key hook, clipboard paste, UI Automation, the AI brain's llama.cpp server and download |
 | `tests/VoiceAssistant.Core.Tests` | xUnit tests (the executable form of [docs/specs](docs/specs/README.md)) |
 | `tests/VoiceAssistant.Board.Tests` | xUnit tests for the idea board |
-| `tests/VoiceAssistant.App.Tests` | Draws the Idea board page offscreen at the window's default and minimum sizes, checks its layout and saves PNGs of each state (no window is shown) |
+| `tests/VoiceAssistant.App.Tests` | Draws the Idea board page offscreen at the window's default and minimum sizes, checks its layout and saves PNGs of each state (no window is shown). `Category=Clipboard`: the paste on the real clipboard, run only in CI |
 | `tests/NavigationLab` | Test pages and a self-test script for voice navigation on real browsers |
+| `tests/DictationLab` | Test windows and a self-test script for where `Ctrl`+`Win` dictation goes (typed, kept after a window switch, saved on the board) |
 | `tools/SpeechBench` | Benchmarks, live microphone diagnostics, noisy-room replay |
 | `tools/ModelConvert` | Converts Hugging Face Whisper checkpoints to ggml (how the Hindi + English model is built) |
 | `tools/BrainSpike`, `tools/AionBench` | Measure language models as the AI brain with the app's own prompt (25 requests, checked automatically) |
@@ -260,7 +262,7 @@ Microphone ─┬─ (Ctrl+Win held) ─────────────► 
 ## Develop
 
 ```powershell
-dotnet test VoiceAssistant.slnx
+dotnet test VoiceAssistant.slnx --filter "Category!=Clipboard"   # the Clipboard tests use the real clipboard: CI only
 dotnet build src/VoiceAssistant.App -r win-arm64        # or win-x64
 
 # Desktop self-test: runs scripted transcripts against real apps (no microphone)
@@ -272,6 +274,9 @@ dotnet run --project tools/SpeechBench -c Release -r win-arm64 -- --mix noise.wa
 
 # Voice navigation acceptance test (opens its own Chrome window of test pages)
 .\tests\NavigationLab\run.ps1 -Exe src\VoiceAssistant.App\bin\Release\net10.0-windows\win-arm64\VoiceAssistant.exe
+
+# Where Ctrl+Win dictation goes (opens its own test windows; runs beside the installed app and never touches board.json)
+.\tests\DictationLab\run.ps1 -Exe src\VoiceAssistant.App\bin\Release\net10.0-windows\win-arm64\VoiceAssistant.exe
 ```
 
 **Specifications** for every platform (Windows now; macOS, Android, iOS next) are in **[docs/specs](docs/specs/README.md)**: product, dictation, voice commands, navigation, idea board, speech pipeline, safety and privacy, a porting guide, and acceptance tests. Change the spec in the same pull request as the behaviour.

@@ -21,7 +21,9 @@ internal static class HelpText
         ("Dictate anywhere", [
             "Tap Ctrl+Win (press and let go) → recording starts; no need to hold the keys",
             "Speak: the pill shows your voice level and your words as you say them",
-            "Tap Ctrl+Win again → “Transcribing…”, then the text is typed where your cursor is",
+            "Tap Ctrl+Win again → “Transcribing…”, then the text is typed where your cursor is, and the pill says which app got it",
+            "The text goes only to the window you started in: switched windows? Alt+Shift+Z pastes it where you are",
+            "No text box (when you start or finish), or nothing took the text → it's saved on the idea board instead",
             "Ctrl+Win+Space works the same as Ctrl+Win",
             "Esc → cancel  ·  Alt+Shift+Z → paste the last dictation again",
             "Say “comma”, “question mark”, “new line”; “um/uh” are removed",

@@ -5,7 +5,7 @@ Two ways to dictate. Both produce the same cleaned-up text.
 | | Tap-to-dictate (keys) | Voice typing (“start typing”) |
 |---|---|---|
 | Start | Tap **Ctrl+Win** (press and let go); **Ctrl+Win+Space** does the same | Say “start typing” (Command mode) |
-| Target | Wherever the cursor is when the text is inserted | The text box bound when typing started |
+| Target | Wherever the cursor is when the text is inserted, only in the window that was in front when recording started | The text box bound when typing started |
 | Inserted | After Ctrl+Win is tapped again | After each pause (~1 s) |
 | Stop | Tap **Ctrl+Win** again; **Esc** cancels; stops by itself after `maxDictationSeconds` | “stop typing” (nothing sent) or “send” |
 
@@ -35,8 +35,8 @@ There is no push-to-talk: the keys never have to be held.
 - Recording: red level meter that moves with the microphone level (so it's clear the voice is being captured), the
   live preview below, and the hint “Ctrl+Win to finish · Esc to cancel”.
 - After the second tap: “Transcribing…” with animated dots and a pulsing dot, shown before the preview is stopped and
-  transcription starts. The last preview stays (dimmed) until the text is inserted, an error is shown, or “I didn't
-  hear any speech.”
+  transcription starts, then “Pasting…” while the app is given up to 3 s to take the text. The last preview stays
+  (dimmed) until the text is inserted, an error is shown, or “I didn't hear any speech.”
 ## Live preview
 
 While recording, the pill shows the words as they are recognised:
@@ -90,14 +90,54 @@ leading space when the box already ends in a non-space character.
 ## Insertion
 
 - Default: **paste** via the clipboard (reliable in every app). The temporary clipboard item must be excluded from
-  clipboard history and cloud sync, and the user's previous clipboard restored ~350 ms later, only if nothing else
-  changed the clipboard meanwhile.
-- Alternative: synthesised keystrokes (`insertMethod: Type`); some apps drop characters.
-- Line breaks use the app's new-line keys (Shift+Enter in chat apps so they don't send; Enter in editors).
+  clipboard history and cloud sync, and the user's previous clipboard put back afterwards, but never over something
+  the user copied meanwhile.
+- **Knowing the paste was taken** (Windows: clipboard delayed rendering). The text is only *offered* on the clipboard:
+  a message-only window on its own thread owns the clipboard and hands the text over when an app asks for it
+  (`WM_RENDERFORMAT`). That request means the paste was **taken**. The previous clipboard comes back **350 ms** after
+  the first request (so an app that reads after a clipboard monitor still gets the text), or after **3 s** with no
+  request (**not taken**: a slow app gets 3 s, not 350 ms, before the old clipboard returns). It is put back only while
+  that window still owns the clipboard. If the clipboard can't be used this way, the text is pasted the old way (set,
+  Ctrl+V, restore after 350 ms) and the outcome is unknown, as with synthesised keystrokes.
+- Alternative: synthesised keystrokes (`insertMethod: Type`); some apps drop characters, and whether the app took the
+  text can't be known.
+- Line breaks use the app's new-line keys (Shift+Enter in chat apps so they don't send; Enter in editors). Each line is
+  pasted separately; typing stops at the first line nothing takes.
 - Wait for the user to release modifier keys before inserting.
 - Refuse password fields and windows running with higher privileges (see [safety-and-privacy.md](safety-and-privacy.md)).
 - With **no text box** in focus (desktop, taskbar, a list, a button), save Ctrl+Win dictation text on the idea board instead
   of discarding it ([idea-board.md](idea-board.md#dictation-with-nowhere-to-type)).
+- **Say where it went:** every insert reports “Typed into *App*.” (pill and the Home page's Recent activity): the app's
+  profile name, else the program's own name (its file description, “Google Chrome”), else its process name; never the
+  window title, which can hold document names and email subjects. The log records each insert with the process name
+  and outcome only (`dictation insert into notepad: taken in 12ms`, `… not taken after 3000ms`, `… window changed`).
+
+### Ctrl+Win dictation: only into the window where it started
+
+- The window in front when Ctrl+Win is pressed is remembered (read as the keys are pressed, not when recording
+  actually starts). When the text is ready, it is typed only if the **same top-level window** is still in front.
+- **Started in an app window, another window in front at the end:** nothing is typed. The text is kept for **Paste
+  last dictation** and for tray › “Copy text that wasn't typed”, and the pill says “You switched windows, so I didn't
+  type it. Press Alt+Shift+Z to paste it.” (the configured `pasteLastHotkey`; without one, the tray menu item is named).
+- **Started with no app window in front** (none, the Voice Assistant window, the desktop or the taskbar): there was
+  nowhere to type, so the dictation was meant for the idea board. With an app window in front at the end, it is saved
+  on the board anyway (“No text box when you started, so I saved it. Added to …”) and kept for Paste last dictation;
+  with still no app window, the “no text box” rule saves it there. (Without an idea board it is kept, as above.)
+- Dictation that names a list (“add to my ideas, …”) is filed on the board wherever it was started.
+- The remembered window is forgotten when the dictation ends or is cancelled; it never affects voice typing, Paste last
+  dictation or a later dictation.
+
+### Nothing took the text
+
+| Insert | When nothing took the paste |
+|---|---|
+| Ctrl+Win dictation | Saved on the idea board like dictation with no text box (“Nothing took the text, so I saved it. Added to Ideas: …”), and kept for Paste last dictation. If only some lines went in, all of it is saved (“Only part of the text went in, so I saved all of it.”) |
+| Paste last dictation | “Nothing took the text. Click in a text box and try again.” Never filed on the board |
+| Voice typing | Kept for tray › “Copy text that wasn't typed”; typing stops, as when focus moves to another window |
+| “Replace the word … with …” | Nothing is changed. If the box still shows the old words selected, Shift+Right gives the selection back a character at a time (a plain Right would leave the cursor mid-word in classic Windows edit boxes), the cursor ends up where it was, and the pill says “Nothing took the text, so nothing was replaced.” If the selection can't be confirmed (the box can't be read, the app is busy, the selection is gone), no more keys are pressed and typing stops, saying so: nothing is typed at an unknown cursor position |
+| An AI brain plan's typing step | The plan stops there (“Nothing took the text.”), so a following Enter or send acts on nothing |
+
+An unknown outcome (synthesised keystrokes, or the clipboard couldn't be used for delayed rendering) is treated as typed.
 
 ## Hindi + English (Hinglish)
 
@@ -124,6 +164,7 @@ leading space when the box already ends in a non-space character.
 
 ## Paste last / untyped text
 
-- **Alt+Shift+Z** pastes the last dictated text again into the focused field.
-- Text that couldn't be typed (focus moved, unverifiable field) is kept in memory only; tray → “Copy text that wasn't
-  typed” copies it and clears it.
+- **Alt+Shift+Z** pastes the last dictated text again into the focused field: the last text typed, or the last
+  Ctrl+Win dictation that was kept (window switched) or saved on the board instead (nothing took it).
+- Text that couldn't be typed (focus moved, unverifiable field, the window changed during Ctrl+Win dictation, nothing
+  took it while voice typing) is kept in memory only; tray → “Copy text that wasn't typed” copies it and clears it.

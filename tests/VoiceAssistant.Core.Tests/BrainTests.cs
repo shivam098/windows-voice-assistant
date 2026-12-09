@@ -534,6 +534,24 @@ public class BrainTests
     }
 
     [Fact]
+    public async Task Text_nothing_takes_stops_the_plan_before_its_next_step()
+    {
+        FrontWindow(Chrome);
+        _desktop.TypeOutcome = TypeOutcome.NotTaken;
+        _brain.Replies.Enqueue(Plan("Searching for lofi music.", ("type_text", "Search", "lofi music"), ("press", "enter", "")));
+        await Say("Put on some lofi music from YouTube.");
+
+        Assert.Equal(["focus:110", "type:lofi music"], _desktop.Actions);
+        Assert.Equal(StatusKind.Warning, _statuses[^1].Kind);
+        Assert.Equal("Nothing took the text.", LastMessage);
+        Assert.Contains("brain: type_text stop", _trace);
+
+        // Nothing is bound for “send” either.
+        await Say("Send it.");
+        Assert.DoesNotContain("keys:Enter", _desktop.Actions);
+    }
+
+    [Fact]
     public async Task Opening_an_app_and_typing_into_it()
     {
         _brain.Replies.Enqueue(Plan("Wrote it down.", ("open_app", "notepad", ""), ("type_text", "", "buy milk")));
@@ -1205,7 +1223,14 @@ public class BrainTests
 
         public bool? FocusedTextEndsWithNonWhitespace() => false;
 
-        public void TypeText(string text) => Actions.Add($"type:{text}");
+        public TypeResult TypeText(string text)
+        {
+            Actions.Add($"type:{text}");
+            return new TypeResult(TypeOutcome);
+        }
+
+        /// <summary>NotTaken: nothing reads the pasted text.</summary>
+        public TypeOutcome TypeOutcome { get; set; } = TypeOutcome.Taken;
 
         public void PressKeys(string chord) => Actions.Add($"keys:{chord}");
 

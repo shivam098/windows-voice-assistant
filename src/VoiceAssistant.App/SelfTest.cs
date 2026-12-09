@@ -10,7 +10,12 @@ namespace VoiceAssistant.App;
 /// so desktop flows can be verified end to end. Script lines:
 ///   listen                 start listening (standby / command mode)
 ///   say: &lt;transcript&gt;      as if Whisper heard it (confidence 0.9)
-///   ptt: &lt;transcript&gt;      as if pushed-to-talk
+///   ptt: &lt;transcript&gt;      as if Ctrl+Win dictation finished with this transcript (no start window: typed wherever focus is)
+///   dictate-start          as if Ctrl+Win was tapped to start dictating: remembers the window in front
+///   dictate-end: &lt;transcript&gt;  as if Ctrl+Win was tapped again: typed only if that window is still in front
+///   dictate-cancel         as if Esc cancelled the dictation
+///   pastelast              as if the “paste last dictation” hotkey was pressed
+///   front: &lt;title&gt;        bring the window with exactly this title (a test window) to the front; PASS/FAIL
 ///   wait &lt;ms&gt;
 ///   fg                     record the foreground process name
 ///   read                   record the focused control's type, text length and hash (not its text)
@@ -19,6 +24,8 @@ namespace VoiceAssistant.App;
 ///   expecttitle: &lt;text&gt;    PASS/FAIL: does the foreground window title contain the phrase (title not written)
 ///   expectfocus: &lt;name&gt;    PASS/FAIL: does the focused control's accessible name contain the phrase
 ///   expectboard: &lt;list&gt; &lt;text&gt;  PASS/FAIL: does the self-test's in-memory idea board have that note in that list
+///   expectstatus: &lt;text&gt;   PASS/FAIL: did a status message since the last dictation, paste or phrase say this
+///   expectuntyped: &lt;text&gt;  PASS/FAIL: does the text kept for “Copy text that wasn't typed” have the script's phrase
 ///   braindownload          download the AI brain's missing files and wait (records ok/failed only)
 ///   brainwait &lt;seconds&gt;    load the AI brain if needed and wait until it is ready; records its state
 ///   insert Paste|Type      switch the insertion method
@@ -38,6 +45,23 @@ internal static class SelfTest
         var board = new VoiceAssistant.Board.BoardStore(null);
         using var host = new AssistantHost(settings, ui, persistMemory: false, board: board);
         host.Status += s => output.AppendLine($"   [{s.Mode}] {s.Kind}: {Redact(s.Message)}");
+
+        // Status messages since the last dictation, paste or phrase, for expectstatus.
+        var statuses = new List<string>();
+        host.Status += s =>
+        {
+            lock (statuses)
+            {
+                statuses.Add(s.Message);
+            }
+        };
+        void ForgetStatuses()
+        {
+            lock (statuses)
+            {
+                statuses.Clear();
+            }
+        }
 
         // Where the numbers are, never what they label: enough to tell one button reported twice from two buttons.
         host.ChoicesChanged += b => output.AppendLine(
@@ -82,12 +106,78 @@ internal static class SelfTest
                 else if (line.StartsWith("say:", StringComparison.Ordinal))
                 {
                     var text = line[4..].Trim();
+                    ForgetStatuses();
                     await host.RunOnQueueAsync(() => host.Controller.HandleTranscriptAsync(text, 0.9f)).ConfigureAwait(false);
                 }
                 else if (line.StartsWith("ptt:", StringComparison.Ordinal))
                 {
                     var text = line[4..].Trim();
+                    ForgetStatuses();
                     await host.RunOnQueueAsync(() => { host.Controller.InsertDictation(text); return Task.CompletedTask; }).ConfigureAwait(false);
+                }
+                else if (line == "dictate-start")
+                {
+                    // As AssistantHost.BeginDictationCapture: the window in front as the keys are pressed is where the text may go.
+                    var startWindow = new Platform.WindowsDesktop().GetForegroundWindow();
+                    await host.RunOnQueueAsync(() => { host.Controller.BeginDictation(startWindow); return Task.CompletedTask; }).ConfigureAwait(false);
+                }
+                else if (line.StartsWith("dictate-end:", StringComparison.Ordinal))
+                {
+                    // As AssistantHost.EndCaptureAsync once the recording is transcribed.
+                    var text = line[12..].Trim();
+                    ForgetStatuses();
+                    await host.RunOnQueueAsync(() =>
+                    {
+                        host.Controller.InsertDictation(text);
+                        host.Controller.EndDictation();
+                        return Task.CompletedTask;
+                    }).ConfigureAwait(false);
+                }
+                else if (line == "dictate-cancel")
+                {
+                    await host.RunOnQueueAsync(() => { host.Controller.EndDictation(); return Task.CompletedTask; }).ConfigureAwait(false);
+                }
+                else if (line == "pastelast")
+                {
+                    ForgetStatuses();
+                    await host.RunOnQueueAsync(() => { host.Controller.RepeatLastTranscript(); return Task.CompletedTask; }).ConfigureAwait(false);
+                }
+                else if (line.StartsWith("front:", StringComparison.Ordinal))
+                {
+                    // A test window the lab opened, found by its exact title (not written to the output).
+                    var pass = await BringToFrontAsync(line[6..].Trim()).ConfigureAwait(false);
+                    output.AppendLine($"   {(pass ? "PASS" : "FAIL")}: test window {(pass ? "is" : "is not")} in front");
+                }
+                else if (line.StartsWith("expectstatus:", StringComparison.Ordinal))
+                {
+                    // Status messages arrive on the UI thread a moment after the step that caused them.
+                    var expected = line[13..].Trim();
+                    var deadline = DateTime.UtcNow.AddSeconds(3);
+                    bool pass;
+                    while (true)
+                    {
+                        lock (statuses)
+                        {
+                            pass = statuses.Any(m => m.Contains(expected, StringComparison.Ordinal));
+                        }
+
+                        if (pass || DateTime.UtcNow > deadline)
+                        {
+                            break;
+                        }
+
+                        await Task.Delay(100).ConfigureAwait(false);
+                    }
+
+                    output.AppendLine($"   {(pass ? "PASS" : "FAIL")}: status {(pass ? "says" : "does not say")} the expected phrase");
+                }
+                else if (line.StartsWith("expectuntyped:", StringComparison.Ordinal))
+                {
+                    var expected = line[14..].Trim();
+                    string? untyped = null;
+                    await host.RunOnQueueAsync(() => { untyped = host.Controller.UntypedText; return Task.CompletedTask; }).ConfigureAwait(false);
+                    var pass = untyped?.Contains(expected, StringComparison.Ordinal) == true;
+                    output.AppendLine($"   {(pass ? "PASS" : "FAIL")}: text that wasn't typed {(pass ? "has" : "does not have")} the expected phrase");
                 }
                 else if (line.StartsWith("wait ", StringComparison.Ordinal))
                 {
@@ -217,6 +307,38 @@ internal static class SelfTest
 
     private static string Hash(string text) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..12];
+
+    /// <summary>Brings the visible top-level window with exactly this title to the front; true once it is there.</summary>
+    private static async Task<bool> BringToFrontAsync(string title)
+    {
+        nint window = 0;
+        Platform.Win32.EnumWindows((hwnd, _) =>
+        {
+            if (Platform.Win32.IsWindowVisible(hwnd) && Platform.Win32.GetWindowTitle(hwnd) == title)
+            {
+                window = hwnd;
+                return false;
+            }
+
+            return true;
+        }, 0);
+        if (window == 0)
+        {
+            return false;
+        }
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            Platform.WindowsDesktop.TrySetForeground(window);
+            await Task.Delay(300).ConfigureAwait(false);
+            if (Platform.Win32.GetForegroundWindow() == window)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Names, titles and heard text appear in “quotes” in status messages; keep them out of the output.</summary>
     private static string Redact(string message) =>

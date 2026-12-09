@@ -1,0 +1,39 @@
+# Where Ctrl+Win dictation goes (docs/specs/dictation.md, "Insertion"). Run with tests/DictationLab/run.ps1.
+# Order: D1, D2, D4 (Paste last types what D2 kept), D3, D5. dictate-start / dictate-end stand for the two Ctrl+Win taps.
+stoponfail
+insert Paste
+# D1: dictation into a text box is typed there, and the status names the app.
+front: Edit Lab
+expectfocus: Message
+dictate-start
+dictate-end: The first draft is ready.
+expectvalue: The first draft is ready.
+expectstatus: Typed into
+# D2: another window in front when the text is ready: nothing typed, kept for Paste last dictation, and said so.
+dictate-start
+front: No Text Lab
+dictate-end: Please review it today.
+expectstatus: You switched windows, so I didn't type it.
+expectuntyped: Please review it today.
+front: Edit Lab
+expectvalue: The first draft is ready.
+# D4: Paste last dictation types the kept text into the text box.
+pastelast
+expectvalue: The first draft is ready. Please review it today.
+expectstatus: Typed into
+# D3: a list in focus (no text box): saved on the idea board, nothing typed.
+front: No Text Lab
+expectfocus: report.docx
+dictate-start
+dictate-end: A voice game where kids guess animal sounds.
+expectboard: Ideas A voice game where kids guess animal sounds
+expectstatus: No text box, so I saved it.
+# D5: a slider in focus takes no paste: nothing read the text within 3 s, so it is saved on the idea board.
+front: No Paste Lab
+expectfocus: Volume
+dictate-start
+dictate-end: A podcast about city gardens.
+expectboard: Ideas A podcast about city gardens
+expectstatus: Nothing took the text, so I saved it.
+front: Edit Lab
+expectvalue: The first draft is ready. Please review it today.

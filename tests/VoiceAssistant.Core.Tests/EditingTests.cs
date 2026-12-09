@@ -199,6 +199,72 @@ public class EditingTests
         Assert.Equal("The review is on Tuesday at noon. Bring snacks.", _box.Text);
     }
 
+    [Theory]
+    [InlineData(false, "See you Monday.")]
+    [InlineData(false, "See you Monday")]
+    [InlineData(true, "See you Monday.")]
+    [InlineData(true, "See you Monday")]
+    public async Task Replace_that_nothing_takes_gives_the_selection_back_and_leaves_the_cursor_at_the_end(bool classicEdit, string typed)
+    {
+        _box.ClassicEdit = classicEdit;
+        await Say("Start typing.");
+        await Say(typed);
+        _box.Outcome = TypeOutcome.NotTaken;
+        await Say("Replace the word Monday with Tuesday.");
+
+        Assert.Equal(typed, _box.Text);
+        Assert.Equal(0, _box.SelectionLength);
+        Assert.Equal(typed.Length, _box.Caret);
+        Assert.Contains("Shift+Right", _box.Keys);
+        Assert.Equal(StatusKind.Warning, _statuses[^1].Kind);
+        Assert.Equal("Nothing took the text, so nothing was replaced.", _statuses[^1].Message);
+        Assert.Equal(InteractionMode.Dictation, _controller.Mode);
+
+        // The next phrase goes at the end, not into or over “Monday” (a plain Right left classic boxes mid-word).
+        _box.Outcome = TypeOutcome.Taken;
+        await Say("See you there.");
+        Assert.Equal(typed + " See you there.", _box.Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replace_that_nothing_takes_presses_nothing_more_and_stops_typing_if_the_selection_cant_be_confirmed(bool selectionGone)
+    {
+        _box.ClassicEdit = true;
+        await Say("Start typing.");
+        await Say("See you Monday.");
+        _box.Outcome = TypeOutcome.NotTaken;
+        var keysAtPaste = -1;
+        _box.OnPasteNotTaken = () =>
+        {
+            keysAtPaste = _box.Keys.Count;
+
+            // A hung app: its text can't be read. Or the selection is gone by the time it is read.
+            if (selectionGone)
+            {
+                _box.SelectionLength = 0;
+            }
+            else
+            {
+                _box.Readable = false;
+            }
+        };
+        await Say("Replace the word Monday with Tuesday.");
+
+        Assert.Equal(_box.Keys.Count, keysAtPaste);
+        Assert.Equal("See you Monday.", _box.Text);
+        Assert.Equal(InteractionMode.Command, _controller.Mode);
+        Assert.Equal(StatusKind.Warning, _statuses[^1].Kind);
+        Assert.Contains("can't tell where the cursor is now, so I stopped typing", _statuses[^1].Message, StringComparison.Ordinal);
+
+        // Typing has stopped: the next phrase isn't typed at an unknown position.
+        _box.Outcome = TypeOutcome.Taken;
+        _box.Readable = true;
+        await Say("See you there.");
+        Assert.Equal("See you Monday.", _box.Text);
+    }
+
     [Fact]
     public async Task Delete_a_word_in_the_middle()
     {
@@ -296,7 +362,8 @@ public class EditingTests
 
     /// <summary>
     /// A text box: typing inserts at the cursor (replacing a selection); Left/Right move (and collapse a selection);
-    /// Shift+Left extends the selection; Backspace deletes the selection or the character before the cursor.
+    /// Shift+Left extends the selection and Shift+Right gives it back; Backspace deletes the selection or the character
+    /// before the cursor.
     /// </summary>
     private sealed class TextBoxDesktop : IDesktop
     {
@@ -314,6 +381,21 @@ public class EditingTests
         public bool Editable { get; set; } = true;
 
         public FieldCheck Check { get; set; } = FieldCheck.Safe;
+
+        /// <summary>NotTaken: pastes go nowhere (the text stays as it is).</summary>
+        public TypeOutcome Outcome { get; set; } = TypeOutcome.Taken;
+
+        /// <summary>Runs when a paste isn't taken: the app stops answering, or the selection goes away.</summary>
+        public Action? OnPasteNotTaken { get; set; }
+
+        /// <summary>
+        /// A classic Win32, WinForms or dialog EDIT control: Right with words selected by Shift+Left lands one past the
+        /// selection's left end. Otherwise (browsers, RichEdit) the selection collapses at its right end.
+        /// </summary>
+        public bool ClassicEdit { get; set; }
+
+        /// <summary>Every key chord pressed, in order.</summary>
+        public List<string> Keys { get; } = [];
 
         public int CtrlBackspaces { get; private set; }
 
@@ -350,15 +432,23 @@ public class EditingTests
             : CaretKnown ? new CaretText(Text[..Caret], true, SelectionLength > 0, Editable)
             : new CaretText(Text, false, false, Editable);
 
-        public void TypeText(string text)
+        public TypeResult TypeText(string text)
         {
+            if (Outcome == TypeOutcome.NotTaken)
+            {
+                OnPasteNotTaken?.Invoke();
+                return new TypeResult(TypeOutcome.NotTaken, TimeSpan.FromSeconds(3));
+            }
+
             DeleteSelection();
             Text = Text[..Caret] + text + Text[Caret..];
             Caret += text.Length;
+            return new TypeResult(TypeOutcome.Taken);
         }
 
         public void PressKeys(string chord)
         {
+            Keys.Add(chord);
             switch (chord)
             {
                 case "Left":
@@ -366,7 +456,9 @@ public class EditingTests
                     SelectionLength = 0;
                     break;
                 case "Right":
-                    Caret = Math.Min(Text.Length, Caret + (SelectionLength > 0 ? 0 : 1));
+                    Caret = SelectionLength == 0 ? Math.Min(Text.Length, Caret + 1)
+                        : ClassicEdit ? Caret - SelectionLength + 1
+                        : Caret;
                     SelectionLength = 0;
                     break;
                 case "Shift+Left":
@@ -375,6 +467,12 @@ public class EditingTests
                         SelectionLength++;
                     }
 
+                    break;
+                case "Shift+Right":
+                    // Only ever used here to give back a Shift+Left selection; with nothing selected it would select
+                    // to the right of the cursor, which this box doesn't model.
+                    Assert.True(SelectionLength > 0, "Shift+Right pressed with nothing selected.");
+                    SelectionLength--;
                     break;
                 case "Enter":
                     TypeText("\n");

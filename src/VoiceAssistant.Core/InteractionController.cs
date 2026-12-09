@@ -31,6 +31,9 @@ public sealed record ControllerOptions
 
     public string WakeWordLabel { get; init; } = "Hey Jarvis";
 
+    /// <summary>The “paste last dictation” hotkey (“Alt+Shift+Z”), named when dictation is kept to paste later; null if there is none.</summary>
+    public string? PasteLastHotkey { get; init; }
+
     public Func<DateTime> Clock { get; init; } = () => DateTime.UtcNow;
 }
 
@@ -57,6 +60,10 @@ public sealed partial class InteractionController
     private bool _searchField;
     private DateTime _awakeSince;
     private (string Phrase, DateTime At)? _unrecognized;
+
+    // Ctrl+Win dictation that is recording, and the window that was in front when it started (null: none, or this app's).
+    private bool _dictationStarted;
+    private WindowRef? _dictationWindow;
 
     public InteractionController(IDesktop desktop, AppCatalog apps, CommandParser parser, ControllerOptions? options = null, DictationFormatter? formatter = null, PhraseMemory? memory = null)
     {
@@ -87,10 +94,13 @@ public sealed partial class InteractionController
 
     public InteractionMode Mode { get; private set; } = InteractionMode.Paused;
 
-    /// <summary>Dictated text that could not be typed (focus moved, unverifiable field). Kept only in memory.</summary>
+    /// <summary>
+    /// Dictated text that could not be typed (focus moved, unverifiable field, the window changed during Ctrl+Win
+    /// dictation, nothing took it). Kept only in memory.
+    /// </summary>
     public string? UntypedText { get; private set; }
 
-    /// <summary>The last text typed by dictation, for “paste last transcript”. Kept only in memory.</summary>
+    /// <summary>The last dictated text (typed, or kept or saved instead), for “paste last dictation”. Kept only in memory.</summary>
     public string? LastTranscript { get; private set; }
 
     public WindowRef? Target => _target;
@@ -369,15 +379,41 @@ public sealed partial class InteractionController
     }
 
     /// <summary>
-    /// Ctrl+Win dictation: formats the transcript and types it wherever the cursor is.
-    /// The user's explicit key press is the consent, so only password and administrator windows are refused.
+    /// Ctrl+Win dictation started recording with <paramref name="window"/> in front (read when the keys were pressed, not
+    /// when this runs: the work queue may still be busy). The text is typed only if that window is still in front when it
+    /// is ready (see <see cref="InsertDictation"/>); null means no app window (none, or this app's own).
+    /// </summary>
+    public void BeginDictation(WindowRef? window)
+    {
+        _dictationWindow = window;
+        _dictationStarted = true;
+    }
+
+    /// <summary>Ctrl+Win dictation is over (typed, cancelled, or nothing heard): forgets the window it started in.</summary>
+    public void EndDictation()
+    {
+        _dictationStarted = false;
+        _dictationWindow = null;
+    }
+
+    /// <summary>
+    /// Ctrl+Win dictation: formats the transcript and types it wherever the cursor is, if the window in front is still the
+    /// one where the dictation started (<see cref="BeginDictation"/>). Started in another app window, it is kept for
+    /// “paste last dictation”; started with no app window in front (nowhere to type, as when dictating a thought), it is
+    /// saved on the idea board. The user's explicit key press is the consent, so only password and administrator windows
+    /// are refused.
     /// </summary>
     public void InsertDictation(string transcript)
     {
+        var started = _dictationStarted;
+        var startWindow = _dictationWindow;
+        EndDictation();
+
         // Ctrl+Win dictation that names a list ("add to my ideas …") is filed on the board instead of typed.
-        if (Board is not null && VoiceAssistant.Board.BoardGrammar.Parse(TranscriptText.Clean(transcript), BoardNow(), explicitOnly: true) is { Action: VoiceAssistant.Board.BoardAction.Add } intent)
+        var heard = TranscriptText.Clean(transcript);
+        if (Board is not null && VoiceAssistant.Board.BoardGrammar.Parse(heard, BoardNow(), explicitOnly: true) is { Action: VoiceAssistant.Board.BoardAction.Add } intent)
         {
-            ExecuteBoard(intent, TranscriptText.Clean(transcript));
+            ExecuteBoard(intent, heard);
             return;
         }
 
@@ -388,10 +424,28 @@ public sealed partial class InteractionController
             return;
         }
 
-        InsertIntoFocused(formatted, TranscriptText.Clean(transcript), fileIfNoTextBox: true);
+        var window = _desktop.GetForegroundWindow();
+        if (started && !StillWhereDictationStarted(startWindow, window))
+        {
+            Trace?.Invoke($"dictation insert into {LogName(startWindow)}: window changed (now {LogName(window)})");
+            if (IsNoAppWindow(startWindow) && Board is not null)
+            {
+                // Started with nowhere to type: the thought was meant for the board, not for whatever came to the front.
+                SaveDictation(formatted, heard, BoardFallback.NoTextBoxAtStart);
+                return;
+            }
+
+            // Started in an app window and another one is in front now: the words were meant for the first one.
+            KeepUntyped(formatted);
+            LastTranscript = formatted;
+            Report(StatusKind.Warning, $"You switched windows, so I didn't type it. {char.ToUpperInvariant(HowToPasteLater[0])}{HowToPasteLater[1..]}.", heard);
+            return;
+        }
+
+        InsertIntoFocused(window, formatted, heard, dictation: true);
     }
 
-    /// <summary>Types the last dictated text again into the focused field.</summary>
+    /// <summary>Types the last dictated text again into the focused field (never filed on the board).</summary>
     public void RepeatLastTranscript()
     {
         if (string.IsNullOrEmpty(LastTranscript))
@@ -400,8 +454,23 @@ public sealed partial class InteractionController
             return;
         }
 
-        InsertIntoFocused(LastTranscript, null);
+        InsertIntoFocused(_desktop.GetForegroundWindow(), LastTranscript, null, dictation: false);
     }
+
+    /// <summary>
+    /// The window in front is where Ctrl+Win dictation started: the same window, or still no app window (none, this
+    /// app's own, the desktop or the taskbar), which is the “no text box” case.
+    /// </summary>
+    private static bool StillWhereDictationStarted(WindowRef? start, WindowRef? now) =>
+        IsNoAppWindow(start) ? IsNoAppWindow(now) : start!.SameWindow(now);
+
+    /// <summary>No app window: none, this app's own (null), the desktop or the taskbar.</summary>
+    private static bool IsNoAppWindow(WindowRef? window) => window is null or { IsShell: true };
+
+    /// <summary>How to paste dictation that was kept: “press Alt+Shift+Z to paste it” (the configured hotkey).</summary>
+    private string HowToPasteLater => string.IsNullOrWhiteSpace(_options.PasteLastHotkey)
+        ? "choose Paste last dictation in the tray menu to paste it"
+        : $"press {_options.PasteLastHotkey} to paste it";
 
     private async Task<bool> ExecuteAsync(VoiceCommand command, string heard, CancellationToken ct)
     {
@@ -651,7 +720,12 @@ public sealed partial class InteractionController
         _desktop.PressKeysRepeated("Shift+Left", plan.Delete);
         if (plan.Insert.Length > 0)
         {
-            _desktop.TypeText(plan.Insert);
+            var typed = _desktop.TypeText(plan.Insert);
+            Trace?.Invoke($"replace insert into {LogName(typing ? _target : _desktop.GetForegroundWindow())}: {Describe(typed)}");
+            if (typed.Outcome == TypeOutcome.NotTaken)
+            {
+                return GiveBackUntakenReplace(plan, typing, heard);
+            }
         }
         else
         {
@@ -671,6 +745,43 @@ public sealed partial class InteractionController
         _endsSentence = rest.TrimEnd(' ').Length == 0 || rest.TrimEnd(' ')[^1] is '.' or '!' or '?' or '\n' or ':';
         Report(StatusKind.Success, DescribeEdit(edit), heard);
         return true;
+    }
+
+    /// <summary>
+    /// Nothing took a replacement, so the old words are still selected. Shift+Right gives the selection back a character
+    /// at a time, which leaves the cursor where it was in every kind of text box (a plain Right lands one past the
+    /// selection's start in classic Windows edit boxes, mid-word). That's done only while the box still shows the
+    /// selection: otherwise (the box can't be read, the app is busy, the selection is gone) the cursor could be anywhere,
+    /// so no more keys are pressed and typing stops rather than go on at an unknown position.
+    /// </summary>
+    private bool GiveBackUntakenReplace(EditPlan plan, bool typing, string heard)
+    {
+        ForgetTypedLengths();
+        if (_desktop.ReadTextBeforeCaret() is { HasSelection: true })
+        {
+            _desktop.PressKeysRepeated("Shift+Right", plan.Delete);
+            if (plan.KeepAfter > 0)
+            {
+                _desktop.PressKeysRepeated("Right", plan.KeepAfter);
+            }
+
+            Report(StatusKind.Warning, "Nothing took the text, so nothing was replaced.", heard);
+            return false;
+        }
+
+        Trace?.Invoke("replace not taken: selection not confirmed, cursor left as it is");
+        if (Mode == InteractionMode.Dictation)
+        {
+            Awake();
+        }
+
+        Report(
+            StatusKind.Warning,
+            typing
+                ? "Nothing took the text, so nothing was replaced. I can't tell where the cursor is now, so I stopped typing. Click where you want to go on and say “start typing”."
+                : "Nothing took the text, so nothing was replaced. I can't tell where the cursor is now: click where you want it.",
+            heard);
+        return false;
     }
 
     /// <summary>Lengths of earlier phrases no longer match the text, so "scratch that" can't undo by length any more.</summary>
@@ -703,8 +814,18 @@ public sealed partial class InteractionController
     private bool IsCommandWithoutWakeWord(string transcript) =>
         _parser.Parse(transcript, InteractionMode.Command).Commands.Any(c => c.Kind is not (CommandKind.Confirm or CommandKind.Cancel or CommandKind.Choose or CommandKind.ShowNumbers or CommandKind.HideNumbers));
 
+    /// <summary>Why Ctrl+Win dictation went on the idea board instead of being typed.</summary>
+    private enum BoardFallback
+    {
+        None,
+        NoTextBox,
+        NoTextBoxAtStart,
+        NotTaken,
+        PartlyTaken,
+    }
+
     /// <summary>Adds to the idea board, opens it, or ticks an item off; says what happened.</summary>
-    private bool ExecuteBoard(VoiceAssistant.Board.BoardIntent intent, string heard, bool noTextBox = false)
+    private bool ExecuteBoard(VoiceAssistant.Board.BoardIntent intent, string heard, BoardFallback fallback = BoardFallback.None)
     {
         if (Board is null)
         {
@@ -717,8 +838,15 @@ public sealed partial class InteractionController
             case VoiceAssistant.Board.BoardAction.Add:
                 var list = intent.List ?? VoiceAssistant.Board.BoardList.Ideas;
                 var item = Board.Add(list, intent.Text, intent.Due);
-                Trace?.Invoke($"board add {list}{(item.Due is null ? string.Empty : " with time")}{(noTextBox ? " (no text box)" : string.Empty)}");
-                var lead = noTextBox ? "No text box, so I saved it. " : string.Empty;
+                var (why, lead) = fallback switch
+                {
+                    BoardFallback.NoTextBox => (" (no text box)", "No text box, so I saved it. "),
+                    BoardFallback.NoTextBoxAtStart => (" (no text box at start)", "No text box when you started, so I saved it. "),
+                    BoardFallback.NotTaken => (" (not taken)", "Nothing took the text, so I saved it. "),
+                    BoardFallback.PartlyTaken => (" (partly taken)", "Only part of the text went in, so I saved all of it. "),
+                    _ => (string.Empty, string.Empty),
+                };
+                Trace?.Invoke($"board add {list}{(item.Due is null ? string.Empty : " with time")}{why}");
                 Report(StatusKind.Success, lead + (item.Due is { } due
                     ? $"Reminder {(due > BoardNow() && due - BoardNow() < TimeSpan.FromHours(1) ? string.Empty : "for ")}{DescribeDue(due, BoardNow())}: “{Short(item.Text, 50)}”."
                     : $"Added to {ListName(list)}: “{Short(item.Text, 50)}”."), heard);
@@ -1008,30 +1136,46 @@ public sealed partial class InteractionController
         }
 
         var toType = _needsLeadingSpace && formatted[0] != '\n' ? " " + formatted : formatted;
-        _segments.Push(TypeWithNewLines(toType, NewLineKeys));
+        var typed = TypeWithNewLines(toType, NewLineKeys);
+        if (typed.Count > 0)
+        {
+            _segments.Push(typed.Count);
+        }
+
+        Trace?.Invoke($"voice typing insert into {LogName(_target)}: {Describe(typed.Result)}");
+        if (typed.Result.Outcome == TypeOutcome.NotTaken)
+        {
+            // Like focus moving away: keep the words for the tray, and stop typing so the next phrases aren't lost too.
+            KeepUntyped(formatted);
+            _typedTail = null;
+            if (Mode == InteractionMode.Dictation)
+            {
+                Awake();
+            }
+
+            Report(StatusKind.Warning, "Nothing took the text, so I stopped typing. The text is in the tray menu. Click in the text box and say “start typing” to go on.", heard);
+            return false;
+        }
+
         _typedTail = Tail(toType) ?? _typedTail;
         _needsLeadingSpace = !char.IsWhiteSpace(toType[^1]);
         _endsSentence = toType[^1] is '.' or '!' or '?' or '\n' or ':';
         LastTranscript = formatted;
-        Report(StatusKind.Success, "Typed.", heard);
+        Report(StatusKind.Success, $"Typed into {AppNameOf(_target!, _targetProfile)}.", heard);
         return true;
     }
 
-    private void InsertIntoFocused(string formatted, string? heard, bool fileIfNoTextBox = false)
+    /// <param name="dictation">
+    /// Ctrl+Win dictation (false: “paste last dictation”). With nowhere to type, or nothing taking the text, dictation is
+    /// saved on the idea board instead.
+    /// </param>
+    private void InsertIntoFocused(WindowRef? window, string formatted, string? heard, bool dictation)
     {
-        var window = _desktop.GetForegroundWindow();
         var check = window is null ? (FieldCheck?)null : _desktop.CheckFocusedField();
-        if (fileIfNoTextBox && Board is not null && (window is null || check == FieldCheck.NotText))
+        if (dictation && Board is not null && (window is null || check == FieldCheck.NotText))
         {
             // Nowhere to type: keep the thought on the idea board rather than lose it.
-            if (VoiceAssistant.Board.BoardGrammar.ForDictation(formatted, BoardNow()) is not { } note)
-            {
-                Report(StatusKind.Info, "I didn't catch anything to save.", heard);
-                return;
-            }
-
-            ExecuteBoard(note, heard ?? formatted, noTextBox: true);
-            LastTranscript = formatted;
+            SaveDictation(formatted, heard, BoardFallback.NoTextBox);
             return;
         }
 
@@ -1048,18 +1192,59 @@ public sealed partial class InteractionController
 
         var profile = _apps.FindProfileForProcess(window.ProcessName, window.Title);
         var leadingSpace = _desktop.FocusedTextEndsWithNonWhitespace() == true && formatted[0] != '\n';
-        TypeWithNewLines(leadingSpace ? " " + formatted : formatted, profile?.NewLineKeys ?? "Shift+Enter");
+        LastTranscript = formatted;
+        var typed = TypeWithNewLines(leadingSpace ? " " + formatted : formatted, profile?.NewLineKeys ?? "Shift+Enter");
 
         // Ctrl+Win dictation text isn't part of the voice “scratch that” history.
         _segments.Clear();
         _typedTail = null;
-        LastTranscript = formatted;
-        Report(StatusKind.Success, "Typed.", heard);
+        Trace?.Invoke($"{(dictation ? "dictation" : "paste last")} insert into {LogName(window)}: {Describe(typed.Result)}");
+        if (typed.Result.Outcome != TypeOutcome.NotTaken)
+        {
+            Report(StatusKind.Success, $"Typed into {AppNameOf(window, profile)}.", heard);
+            return;
+        }
+
+        if (!dictation)
+        {
+            Report(StatusKind.Warning, "Nothing took the text. Click in a text box and try again.", heard);
+            return;
+        }
+
+        if (Board is null)
+        {
+            KeepUntyped(formatted);
+            Report(StatusKind.Warning, $"Nothing took the text. Click in a text box, then {HowToPasteLater}.", heard);
+            return;
+        }
+
+        SaveDictation(formatted, heard, typed.PartlyTaken ? BoardFallback.PartlyTaken : BoardFallback.NotTaken);
     }
 
-    private int TypeWithNewLines(string text, string newLineKeys)
+    /// <summary>Files Ctrl+Win dictation on the idea board instead of typing it, and keeps it for “paste last dictation”.</summary>
+    private void SaveDictation(string formatted, string? heard, BoardFallback why)
+    {
+        if (VoiceAssistant.Board.BoardGrammar.ForDictation(formatted, BoardNow()) is not { } note)
+        {
+            Report(StatusKind.Info, "I didn't catch anything to save.", heard);
+            return;
+        }
+
+        ExecuteBoard(note, heard ?? formatted, why);
+        LastTranscript = formatted;
+    }
+
+    /// <summary>
+    /// What typing did: the characters and new-line keys typed (what “scratch that” removes), whether the app took the
+    /// text, and whether part of it went in before the app stopped taking it.
+    /// </summary>
+    private readonly record struct Inserted(int Count, TypeResult Result, bool PartlyTaken);
+
+    /// <summary>Types the lines with the app's new-line keys between them, stopping at the first line nothing takes.</summary>
+    private Inserted TypeWithNewLines(string text, string newLineKeys)
     {
         var count = 0;
+        TypeResult? result = null;
         var parts = text.Split('\n');
         for (var i = 0; i < parts.Length; i++)
         {
@@ -1069,15 +1254,59 @@ public sealed partial class InteractionController
                 count++;
             }
 
-            if (parts[i].Length > 0)
+            if (parts[i].Length == 0)
             {
-                _desktop.TypeText(parts[i]);
-                count += new StringInfo(parts[i]).LengthInTextElements;
+                continue;
             }
+
+            var typed = _desktop.TypeText(parts[i]);
+            if (typed.Outcome == TypeOutcome.NotTaken)
+            {
+                // The rest would go nowhere too.
+                return new Inserted(count, typed, PartlyTaken: result is not null);
+            }
+
+            count += new StringInfo(parts[i]).LengthInTextElements;
+            result = result is not { } soFar ? typed : new TypeResult(
+                soFar.Outcome == TypeOutcome.Taken && typed.Outcome == TypeOutcome.Taken ? TypeOutcome.Taken : TypeOutcome.Unknown,
+                soFar.Waited > typed.Waited ? soFar.Waited : typed.Waited);
         }
 
-        return count;
+        return new Inserted(count, result ?? TypeResult.Unknown, PartlyTaken: false);
     }
+
+    /// <summary>The app named in “Typed into …”: its profile's name, else the program's own name, else its process; never the window title.</summary>
+    private string AppNameOf(WindowRef window, AppEntry? profile)
+    {
+        if (profile is not null)
+        {
+            return profile.Name;
+        }
+
+        var name = _desktop.GetAppName(window)?.Trim();
+        if (!string.IsNullOrEmpty(name))
+        {
+            return name;
+        }
+
+        return string.IsNullOrWhiteSpace(window.ProcessName) ? "the window in front" : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(window.ProcessName);
+    }
+
+    /// <summary>A window for the log: its process name (“notepad”), never its title.</summary>
+    private static string LogName(WindowRef? window) =>
+        window is null ? "no window" : window.ProcessName.Length == 0 ? "an unknown app" : window.ProcessName.ToLowerInvariant();
+
+    /// <summary>What became of typed text, for the log: “taken in 12ms”, “not taken after 3000ms”.</summary>
+    private static string Describe(TypeResult result) => result.Outcome switch
+    {
+        TypeOutcome.Taken => $"taken in {result.Waited.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture)}ms",
+        TypeOutcome.NotTaken => $"not taken after {result.Waited.TotalMilliseconds.ToString("F0", CultureInfo.InvariantCulture)}ms",
+        _ => "typed, not confirmed",
+    };
+
+    /// <summary>Keeps dictated text that wasn't typed, in memory only, for the tray's “Copy text that wasn't typed”.</summary>
+    private void KeepUntyped(string text) =>
+        UntypedText = string.IsNullOrEmpty(UntypedText) ? text : UntypedText + " " + text;
 
     /// <summary>Refuses password fields and administrator windows (and, unless allowed, fields that can't be checked).</summary>
     private bool CheckField(string heard, string? pendingText, bool allowUnknown, FieldCheck? known = null)
@@ -1098,7 +1327,7 @@ public sealed partial class InteractionController
 
         if (pendingText is not null && check == FieldCheck.Unknown)
         {
-            UntypedText = string.IsNullOrEmpty(UntypedText) ? pendingText : UntypedText + " " + pendingText;
+            KeepUntyped(pendingText);
         }
 
         Report(StatusKind.Warning, refusal, heard);
@@ -1116,7 +1345,7 @@ public sealed partial class InteractionController
 
         if (pendingText is not null)
         {
-            UntypedText = string.IsNullOrEmpty(UntypedText) ? pendingText : UntypedText + " " + pendingText;
+            KeepUntyped(pendingText);
         }
 
         if (Mode == InteractionMode.Dictation)
